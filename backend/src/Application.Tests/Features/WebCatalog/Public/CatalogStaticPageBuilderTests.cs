@@ -20,16 +20,19 @@ public class CatalogStaticPageBuilderTests
         string? description = "Mira el catálogo de Mercado 25 y 28 y haz tu pedido por WhatsApp.",
         string? image = "https://pos.playground.sceiba.net/media/logo.webp",
         CatalogStaticPageLocation? location = null,
-        IReadOnlyList<CatalogStaticPageItem>? items = null)
+        IReadOnlyList<CatalogStaticPageItem>? items = null,
+        string? siteName = "Mercado 25 y 28",
+        CatalogStaticPageShipping? shipping = null)
         => new(
             Title: title,
             Description: description,
             CanonicalUrl: "https://pos.playground.sceiba.net/catalog/mercado-25-y-28",
-            SiteName: "Mercado 25 y 28",
+            SiteName: siteName!,
             Locale: "es_ES",
             ImageUrl: image,
             Location: location,
-            Items: items);
+            Items: items,
+            Shipping: shipping);
 
     private static CatalogStaticPageLocation Location(
         string? phone = "+53 5555 1234",
@@ -304,6 +307,152 @@ public class CatalogStaticPageBuilderTests
         var list = JsonLdBlocks(html)[1];
         list.GetProperty("itemListElement")[0].GetProperty("item").GetProperty("name")
             .GetString().Should().Be(hostile);
+    }
+
+    [Fact]
+    public void Build_emits_the_product_description_trimmed_when_present()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(items: new[]
+        {
+            new CatalogStaticPageItem(
+                "Camisa", 199.99m, "CUP", Description: "  Camisa de algodón, talla única  "),
+        }));
+
+        var product = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0].GetProperty("item");
+        product.GetProperty("description").GetString().Should().Be("Camisa de algodón, talla única");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Build_omits_the_product_description_when_blank(string? description)
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(items: new[]
+        {
+            new CatalogStaticPageItem("Camisa", 199.99m, "CUP", Description: description),
+        }));
+
+        var product = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0].GetProperty("item");
+        product.TryGetProperty("description", out _).Should().BeFalse();
+        product.GetProperty("name").GetString().Should().Be("Camisa");
+    }
+
+    [Fact]
+    public void Build_emits_the_store_site_name_as_the_product_brand()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(
+            siteName: "  Mercado 25 y 28  ",
+            items: new[] { new CatalogStaticPageItem("Camisa", 199.99m, "CUP") }));
+
+        var product = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0].GetProperty("item");
+        var brand = product.GetProperty("brand");
+        brand.GetProperty("@type").GetString().Should().Be("Brand");
+        brand.GetProperty("name").GetString().Should().Be("Mercado 25 y 28");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Build_omits_the_product_brand_when_the_site_name_is_blank(string? siteName)
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(
+            siteName: siteName,
+            items: new[] { new CatalogStaticPageItem("Camisa", 199.99m, "CUP") }));
+
+        var product = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0].GetProperty("item");
+        product.TryGetProperty("brand", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Build_emits_the_offer_shipping_details_when_delivery_is_enabled()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(
+            shipping: new CatalogStaticPageShipping(Enabled: true, Fee: 150.00m),
+            items: new[] { new CatalogStaticPageItem("Camisa", 199.99m, "CUP") }));
+
+        var offer = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0]
+            .GetProperty("item").GetProperty("offers");
+
+        var shipping = offer.GetProperty("shippingDetails");
+        shipping.GetProperty("@type").GetString().Should().Be("OfferShippingDetails");
+
+        var rate = shipping.GetProperty("shippingRate");
+        rate.GetProperty("@type").GetString().Should().Be("MonetaryAmount");
+        rate.GetProperty("value").GetDecimal().Should().Be(150.00m);
+        rate.GetProperty("currency").GetString().Should().Be("CUP");
+
+        var destination = shipping.GetProperty("shippingDestination");
+        destination.GetProperty("@type").GetString().Should().Be("DefinedRegion");
+        destination.GetProperty("addressCountry").GetString().Should().Be("CU");
+
+        // No se inventa un plazo de entrega: el dato no existe.
+        shipping.TryGetProperty("deliveryTime", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Build_omits_the_offer_shipping_details_when_shipping_is_absent()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(
+            shipping: null,
+            items: new[] { new CatalogStaticPageItem("Camisa", 199.99m, "CUP") }));
+
+        var offer = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0]
+            .GetProperty("item").GetProperty("offers");
+        offer.TryGetProperty("shippingDetails", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Build_omits_the_offer_shipping_details_when_delivery_is_disabled()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(
+            shipping: new CatalogStaticPageShipping(Enabled: false, Fee: 150.00m),
+            items: new[] { new CatalogStaticPageItem("Camisa", 199.99m, "CUP") }));
+
+        var offer = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0]
+            .GetProperty("item").GetProperty("offers");
+        offer.TryGetProperty("shippingDetails", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Build_always_emits_the_merchant_return_policy_on_every_offer()
+    {
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(items: new[]
+        {
+            new CatalogStaticPageItem("Camisa", 199.99m, "CUP"),
+            new CatalogStaticPageItem("Pantalón", 299.99m, "USD"),
+        }));
+
+        var elements = JsonLdBlocks(html)[1].GetProperty("itemListElement");
+        elements.GetArrayLength().Should().Be(2);
+
+        foreach (var element in elements.EnumerateArray())
+        {
+            var policy = element.GetProperty("item").GetProperty("offers")
+                .GetProperty("hasMerchantReturnPolicy");
+            policy.GetProperty("@type").GetString().Should().Be("MerchantReturnPolicy");
+            policy.GetProperty("applicableCountry").GetString().Should().Be("CU");
+            policy.GetProperty("returnPolicyCategory").GetString()
+                .Should().Be("https://schema.org/MerchantReturnNotPermitted");
+        }
+    }
+
+    [Fact]
+    public void Build_cannot_be_closed_by_a_hostile_product_description()
+    {
+        const string hostile = "</script><script>alert(1)</script>";
+
+        var html = CatalogStaticPageBuilder.Build(Shell, Meta(items: new[]
+        {
+            new CatalogStaticPageItem("Camisa", 199.99m, "CUP", Description: hostile),
+        }));
+
+        html.Should().NotContain("</script><script>alert(1)</script>");
+        CountOccurrences(html, "application/ld+json").Should().Be(2);
+
+        var product = JsonLdBlocks(html)[1].GetProperty("itemListElement")[0].GetProperty("item");
+        product.GetProperty("description").GetString().Should().Be(hostile);
     }
 
     private static IReadOnlyList<JsonElement> JsonLdBlocks(string html)

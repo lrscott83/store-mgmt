@@ -17,7 +17,14 @@ namespace Application.Features.WebCatalog.Public
         string Locale = "es_ES",
         string? ImageUrl = null,
         CatalogStaticPageLocation? Location = null,
-        IReadOnlyList<CatalogStaticPageItem>? Items = null);
+        IReadOnlyList<CatalogStaticPageItem>? Items = null,
+        CatalogStaticPageShipping? Shipping = null);
+
+    /// <summary>
+    /// Envío a domicilio publicado en el JSON-LD: <c>Fee</c> está en la moneda del catálogo y solo
+    /// se emite cuando la tienda lo tiene activo (<c>StoreCatalogSettings.DeliveryEnabled</c>).
+    /// </summary>
+    public sealed record CatalogStaticPageShipping(bool Enabled, decimal Fee);
 
     /// <summary>
     /// Un producto publicado tal como entra en el JSON-LD <c>ItemList</c> de la página generada.
@@ -28,7 +35,8 @@ namespace Application.Features.WebCatalog.Public
         string Name,
         decimal Price,
         string Currency,
-        string? ImageUrl = null);
+        string? ImageUrl = null,
+        string? Description = null);
 
     /// <summary>
     /// public-catalog-static-pages (T8): ubicación pública de la tienda tal como entra en el JSON-LD
@@ -109,7 +117,9 @@ namespace Application.Features.WebCatalog.Public
             // —no dentro del LocalBusiness— porque son dos entidades schema.org distintas.
             var items = meta.Items?.Where(item => HasText(item.Name)).ToList();
             if (items is { Count: > 0 })
-                tags.Append("<script type=\"application/ld+json\">").Append(ItemListJsonLd(items)).Append("</script>");
+                tags.Append("<script type=\"application/ld+json\">")
+                    .Append(ItemListJsonLd(items, meta.SiteName, meta.Shipping))
+                    .Append("</script>");
 
             return head + tags + tail;
         }
@@ -121,7 +131,10 @@ namespace Application.Features.WebCatalog.Public
         /// System.Text.Json, que escapa <c>&lt;</c> y <c>&gt;</c>: un nombre con <c>&lt;/script&gt;</c>
         /// no puede cerrar el bloque.
         /// </summary>
-        private static string ItemListJsonLd(IReadOnlyList<CatalogStaticPageItem> items)
+        private static string ItemListJsonLd(
+            IReadOnlyList<CatalogStaticPageItem> items,
+            string? brand,
+            CatalogStaticPageShipping? shipping)
         {
             var list = new Dictionary<string, object?>
             {
@@ -131,27 +144,75 @@ namespace Application.Features.WebCatalog.Public
                 {
                     ["@type"] = "ListItem",
                     ["position"] = index + 1,
-                    ["item"] = ProductJsonLd(item),
+                    ["item"] = ProductJsonLd(item, brand, shipping),
                 }).ToArray(),
             };
 
             return JsonSerializer.Serialize(list);
         }
 
-        private static Dictionary<string, object?> ProductJsonLd(CatalogStaticPageItem item)
+        /// <summary>
+        /// Ficha <c>Product</c> de un elemento de la lista. Solo se publica lo que la tienda tiene de
+        /// verdad: descripción y marca cuando existen, <c>shippingDetails</c> cuando el envío a
+        /// domicilio está activo. La política de devolución es fija porque la plataforma no admite
+        /// devoluciones (<c>MerchantReturnNotPermitted</c>). Sin <c>deliveryTime</c>: ese dato no
+        /// existe y una ficha corta es mejor que una inventada.
+        /// </summary>
+        private static Dictionary<string, object?> ProductJsonLd(
+            CatalogStaticPageItem item,
+            string? brand,
+            CatalogStaticPageShipping? shipping)
         {
+            var offers = new Dictionary<string, object?>
+            {
+                ["@type"] = "Offer",
+                ["price"] = item.Price,
+                ["priceCurrency"] = item.Currency,
+                ["availability"] = "https://schema.org/InStock",
+            };
+
+            // S3: el envío es una propiedad de la OFERTA, y su tarifa va en la moneda del producto.
+            if (shipping is { Enabled: true })
+            {
+                offers["shippingDetails"] = new Dictionary<string, object?>
+                {
+                    ["@type"] = "OfferShippingDetails",
+                    ["shippingRate"] = new Dictionary<string, object?>
+                    {
+                        ["@type"] = "MonetaryAmount",
+                        ["value"] = shipping.Fee,
+                        ["currency"] = item.Currency,
+                    },
+                    ["shippingDestination"] = new Dictionary<string, object?>
+                    {
+                        ["@type"] = "DefinedRegion",
+                        ["addressCountry"] = "CU",
+                    },
+                };
+            }
+
+            // S4: la política real de la plataforma es no aceptar devoluciones.
+            offers["hasMerchantReturnPolicy"] = new Dictionary<string, object?>
+            {
+                ["@type"] = "MerchantReturnPolicy",
+                ["applicableCountry"] = "CU",
+                ["returnPolicyCategory"] = "https://schema.org/MerchantReturnNotPermitted",
+            };
+
             var product = new Dictionary<string, object?>
             {
                 ["@type"] = "Product",
                 ["name"] = item.Name.Trim(),
-                ["offers"] = new Dictionary<string, object?>
-                {
-                    ["@type"] = "Offer",
-                    ["price"] = item.Price,
-                    ["priceCurrency"] = item.Currency,
-                    ["availability"] = "https://schema.org/InStock",
-                },
+                ["offers"] = offers,
             };
+            if (HasText(item.Description))
+                product["description"] = item.Description!.Trim();
+            if (HasText(brand))
+                product["brand"] = new Dictionary<string, object?>
+                {
+                    ["@type"] = "Brand",
+                    ["name"] = brand!.Trim(),
+                };
             if (HasText(item.ImageUrl))
                 product["image"] = item.ImageUrl;
 

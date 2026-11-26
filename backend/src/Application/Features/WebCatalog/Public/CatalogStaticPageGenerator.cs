@@ -86,7 +86,8 @@ namespace Application.Features.WebCatalog.Public
                     Currency: product.Currency.ToString(),
                     ImageUrl: string.IsNullOrWhiteSpace(product.Image)
                         ? null
-                        : baseUrl + CatalogPublicUrls.Media(slug, product.Image!)))
+                        : baseUrl + CatalogPublicUrls.Media(slug, product.Image!),
+                    Description: product.Description))
                 .ToList();
 
             var meta = new CatalogStaticPageMeta(
@@ -104,7 +105,12 @@ namespace Application.Features.WebCatalog.Public
                     Latitude: store.Latitude,
                     Longitude: store.Longitude,
                     OpeningHours: OpeningHoursSerializer.Parse(store.OpeningHoursJson)),
-                Items: items);
+                Items: items,
+                // S3: solo se publica el envío cuando la tienda lo tiene activo; la tarifa ya está
+                // en la moneda del catálogo, igual que cada Product.Currency.
+                Shipping: settings is { DeliveryEnabled: true }
+                    ? new CatalogStaticPageShipping(true, settings.DeliveryFee)
+                    : null);
 
             await _writer.WriteAsync(slug, meta, cancellationToken);
             return true;

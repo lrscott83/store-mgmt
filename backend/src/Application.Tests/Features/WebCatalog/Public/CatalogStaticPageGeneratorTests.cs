@@ -59,11 +59,17 @@ public sealed class CatalogStaticPageGeneratorTests
         return store;
     }
 
-    private void ArrangeBranding(string? logoKey = null, string? bannerKey = null)
+    private void ArrangeBranding(
+        string? logoKey = null,
+        string? bannerKey = null,
+        bool deliveryEnabled = false,
+        decimal deliveryFee = 0m)
     {
         var settings = StoreCatalogSettings.Create(_storeId, _tenantId);
         settings.LogoKey = logoKey;
         settings.BannerKey = bannerKey;
+        settings.DeliveryEnabled = deliveryEnabled;
+        settings.DeliveryFee = deliveryFee;
         _settingsRepository.Setup(r => r.GetPublicByStoreIdAsync(_storeId)).ReturnsAsync(settings);
     }
 
@@ -137,6 +143,62 @@ public sealed class CatalogStaticPageGeneratorTests
 
         // Producto sin imagen: no se inventa una URL.
         items[1].ImageUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Generate_carries_the_product_description_into_the_item_list()
+    {
+        ArrangeStore();
+        ArrangeBranding();
+        var described = Product.Create(
+            "Camisa", Guid.NewGuid(), 199.99m, 1, true, true, "B-1", _tenantId,
+            description: "Camisa de algodón, talla única");
+        var plain = Product.Create("Pantalón", Guid.NewGuid(), 299.99m, 2, true, true, "B-2", _tenantId);
+
+        IList<Product> page = new List<Product> { described, plain };
+        _productRepository
+            .Setup(r => r.GetPublishedPageAsync(_storeId, null, null, 0, 12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page);
+
+        await CreateGenerator().GenerateAsync(_storeId);
+
+        var items = _written[0].Meta.Items;
+        items![0].Description.Should().Be("Camisa de algodón, talla única");
+        // Product.Description es string no nulo: sin descripción llega vacío, no nulo.
+        items[1].Description.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Generate_maps_the_enabled_delivery_into_the_page_shipping()
+    {
+        ArrangeStore();
+        ArrangeBranding(deliveryEnabled: true, deliveryFee: 150.00m);
+
+        await CreateGenerator().GenerateAsync(_storeId);
+
+        _written[0].Meta.Shipping.Should().Be(new CatalogStaticPageShipping(Enabled: true, Fee: 150.00m));
+    }
+
+    [Fact]
+    public async Task Generate_omits_the_page_shipping_when_delivery_is_disabled()
+    {
+        ArrangeStore();
+        ArrangeBranding(deliveryEnabled: false, deliveryFee: 150.00m);
+
+        await CreateGenerator().GenerateAsync(_storeId);
+
+        _written[0].Meta.Shipping.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Generate_omits_the_page_shipping_when_the_store_has_no_catalog_settings()
+    {
+        ArrangeStore();
+        _settingsRepository.Setup(r => r.GetPublicByStoreIdAsync(_storeId)).ReturnsAsync((StoreCatalogSettings?)null);
+
+        await CreateGenerator().GenerateAsync(_storeId);
+
+        _written[0].Meta.Shipping.Should().BeNull();
     }
 
     [Fact]
