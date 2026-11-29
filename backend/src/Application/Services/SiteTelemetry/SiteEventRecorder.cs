@@ -73,10 +73,16 @@ public class SiteEventRecorder : ISiteEventRecorder
                 "Site telemetry event recorded: Kind={Kind} Path={Path} DeviceType={DeviceType}.",
                 siteEvent.Kind, siteEvent.Path, siteEvent.DeviceType);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // The client went away after the action was committed. Not an outage: keep it out of
-            // the error channel so a benign cancellation never looks like a telemetry-store failure.
+            // The CALLER's token is the only cancellation that is benign here: the client went away
+            // after the action was committed. Keep that out of the error channel so a disconnect
+            // never looks like a telemetry-store failure.
+            //
+            // The `when` filter is load-bearing: an OperationCanceledException with an uncancelled
+            // token is a SERVER-side timeout (the save gave up on its own), which is an outage and
+            // must fall through to the error path below. Without the filter every timeout would be
+            // demoted to Information and disappear.
             _logger.LogInformation(
                 "Site telemetry event {Kind} skipped: the request was cancelled after the action was committed.",
                 kind);

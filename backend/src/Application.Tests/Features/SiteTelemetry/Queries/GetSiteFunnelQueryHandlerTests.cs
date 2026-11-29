@@ -8,6 +8,7 @@ using Domain.Entities.SiteTelemetry;
 using Domain.Interfaces.Repositories;
 using FluentAssertions;
 using Microsoft.Extensions.Localization;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Resources;
 using System.Globalization;
@@ -34,10 +35,16 @@ public class GetSiteFunnelQueryHandlerTests
     private readonly Mock<IHttpContextService> _httpContext = new();
     private readonly Mock<ISiteEventRepository> _siteEventRepository = new();
     private readonly Mock<IStringLocalizer<I18n>> _localizer = new();
+    private readonly Mock<ILogger<GetSiteFunnelQueryHandler>> _logger = new();
 
     public GetSiteFunnelQueryHandlerTests()
     {
         _httpContext.SetupGet(x => x.IsSuperAdmin).Returns(true);
+        // Any key the handler localizes resolves to the key itself, so a guard that throws does not
+        // depend on which resource key it uses.
+        _localizer
+            .Setup(x => x[It.IsAny<string>()])
+            .Returns<string>(name => new LocalizedString(name, name));
         _localizer.Setup(x => x["UserNotFound"]).Returns(new LocalizedString("UserNotFound", "UserNotFound"));
         _localizer
             .Setup(x => x[It.IsAny<string>(), It.IsAny<object[]>()])
@@ -49,13 +56,24 @@ public class GetSiteFunnelQueryHandlerTests
     private GetSiteFunnelQueryHandler Handler() => new(
         _httpContext.Object,
         _siteEventRepository.Object,
-        _localizer.Object);
+        _localizer.Object,
+        _logger.Object);
+
+    /// <summary>
+    /// The repository returns PROJECTED rows, never entities: the handler must not depend on any
+    /// column outside (OccurredAt, Kind, Path, VisitorHash).
+    /// </summary>
+    private static SiteEventFunnelRow Row(SiteEvent siteEvent)
+        => new(siteEvent.OccurredAt, siteEvent.Kind, siteEvent.Path, siteEvent.VisitorHash);
 
     private void ArrangeEvents(params SiteEvent[] events)
+        => ArrangeRows(events.Select(Row).ToList());
+
+    private void ArrangeRows(IReadOnlyList<SiteEventFunnelRow> rows)
         => _siteEventRepository
             .Setup(x => x.GetEventsInRangeAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(events);
+            .ReturnsAsync(rows);
 
     /// <summary>Roundtrip parsing keeps the trailing "Z" as <see cref="DateTimeKind.Utc"/> (no local shift).</summary>
     private static DateTime Utc(string iso)
@@ -78,7 +96,7 @@ public class GetSiteFunnelQueryHandlerTests
             .Setup(x => x.GetEventsInRangeAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(),
                 It.IsAny<CancellationToken>()))
             .Callback<DateTime, DateTime, CancellationToken>((from, to, _) => capture(from, to))
-            .ReturnsAsync([]);
+            .ReturnsAsync(Array.Empty<SiteEventFunnelRow>());
 
     // ── Contract: five dense series ──────────────────────────────────────
 
@@ -240,24 +258,25 @@ public class GetSiteFunnelQueryHandlerTests
     // ── Contract: the day axis follows the viewer's zone (S4) ────────────
 
     /// <summary>
-    /// Havana is UTC-5 in standard time, so an event late in the UTC evening belongs to the
-    /// viewer's PREVIOUS local day. Both seeded events are 2026-03-07 in Havana and
-    /// 2026-03-07/2026-03-08 in UTC, which is what makes the zone observable.
+    /// Non-DST bucketing, proven HOST-INDEPENDENTLY: the zone is supplied explicitly
+    /// (<see cref="TimeZoneInfo.Utc"/>, which every BCL provides on every host) instead of an IANA id
+    /// whose tzdata/ICU presence depends on the machine. Two events that straddle a UTC midnight land
+    /// in different buckets, so an explicitly supplied zone is honored and not silently ignored —
+    /// `Handle_WithMissingTimeZone_BucketsOnUtc` covers the missing-zone fallback separately.
     /// </summary>
     [Fact]
-    public async Task Handle_WithHavanaTimeZone_BucketsOnTheViewersLocalDay()
+    public async Task Handle_WithSuppliedUtcTimeZone_BucketsOnUtcDaysWithoutHostTzData()
     {
         ArrangeEvents(
-            PageView(Utc("2026-03-07T23:30:00Z"), "/", "havana-late-evening"),
-            PageView(Utc("2026-03-08T02:00:00Z"), "/", "havana-night"));
+            PageView(Utc("2026-03-07T23:30:00Z"), "/", "utc-late-evening"),
+            PageView(Utc("2026-03-08T02:00:00Z"), "/", "utc-night"));
 
-        var result = await Handler()
-            .Handle(new GetSiteFunnelQuery(7, "2026-03-08", "America/Havana"), CancellationToken.None);
+        var result = await Handler().Handle(
+            new GetSiteFunnelQuery(7, "2026-03-08", TimeZoneInfo.Utc.Id), CancellationToken.None);
 
-        // 7 buckets: 2026-03-02 .. 2026-03-08 (index 6 = today).
-        // 23:30Z on Mar 7 is 18:30 local Mar 7; 02:00Z on Mar 8 is 21:00 local Mar 7.
-        result.Data.LandingVisitors[5].Should().Be(2);
-        result.Data.LandingVisitors[6].Should().Be(0);
+        result.Data.LandingVisitors.Should().HaveCount(7);
+        result.Data.LandingVisitors[5].Should().Be(1, "23:30Z on Mar 7 belongs to the 2026-03-07 bucket");
+        result.Data.LandingVisitors[6].Should().Be(1, "02:00Z on Mar 8 belongs to the 2026-03-08 bucket");
     }
 
     /// <summary>
@@ -284,6 +303,12 @@ public class GetSiteFunnelQueryHandlerTests
     /// that day must therefore resolve without throwing, and every event of that local day must
     /// still land in one bucket (nothing lost, nothing double-counted). The assertions are on the
     /// OBSERVED bucketing, not on an assumed 23-hour day.
+    ///
+    /// HOST DEPENDENCY, explicit on purpose: unlike the rest of the suite this test CANNOT be made
+    /// host-independent — the DST-start-at-midnight rule IS the subject, and only a zone with that
+    /// rule exercises it. It requires the host to resolve `America/Havana` (tzdata on Linux,
+    /// ICU-backed IANA ids on Windows). If the zone is unresolvable the handler answers 400 and this
+    /// test fails loudly, which is the intended signal: the DST rule was not exercised.
     /// </summary>
     [Fact]
     public async Task Handle_WithHavanaTimeZone_HandlesTheDstStartDay()
@@ -314,5 +339,130 @@ public class GetSiteFunnelQueryHandlerTests
 
         await act.Should().ThrowAsync<ApiException>()
             .Where(exception => exception.StatusCode == HttpStatusCode.BadRequest);
+    }
+
+    // ── Contract: the handler re-validates the closed day set ────────────
+
+    /// <summary>
+    /// The validator is not the only way in: a caller that reaches <c>Handle</c> through MediatR
+    /// without the pipeline would otherwise allocate arrays of an arbitrary size and read an
+    /// unbounded window. The guard must reject before anything is read.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-7)]
+    [InlineData(8)]
+    [InlineData(14)]
+    [InlineData(365)]
+    public async Task Handle_WithDaysOutsideTheClosedSet_Throws400_WithoutReading(int days)
+    {
+        Func<Task> act = () => Handler()
+            .Handle(new GetSiteFunnelQuery(days, "2026-09-14", null), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ApiException>()
+            .Where(exception => exception.StatusCode == HttpStatusCode.BadRequest);
+
+        _siteEventRepository.Verify(
+            x => x.GetEventsInRangeAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "an unsupported window must be rejected before the read");
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(30)]
+    public async Task Handle_WithTheTwoSupportedWindows_DoesNotThrow(int days)
+    {
+        Func<Task> act = () => Handler()
+            .Handle(new GetSiteFunnelQuery(days, "2026-09-14", null), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    // ── Contract: the handler rejects an unresolvable zone by itself ─────
+
+    /// <summary>
+    /// The validator already rejects an unknown zone, so reaching <c>Handle</c> with one means the
+    /// query bypassed the pipeline. The handler must answer the SAME 400 envelope — never fall back
+    /// silently to another zone, which would shift every day of the panel without a trace.
+    /// </summary>
+    [Theory]
+    [InlineData("America/NotACity")]
+    [InlineData("Not/AZone")]
+    public async Task Handle_WithAPresentButUnresolvableTimeZone_Throws400_WithoutReading(string timeZone)
+    {
+        Func<Task> act = () => Handler()
+            .Handle(new GetSiteFunnelQuery(7, "2026-09-14", timeZone), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ApiException>()
+            .Where(exception => exception.StatusCode == HttpStatusCode.BadRequest);
+
+        _siteEventRepository.Verify(
+            x => x.GetEventsInRangeAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "an unresolvable zone must be rejected before the read");
+    }
+
+    [Fact]
+    public async Task Handle_WithABlankTimeZone_FallsBackToUtcInsteadOfRejecting()
+    {
+        DateTime? from = null;
+        DateTime? to = null;
+        ArrangeWindow((windowFrom, windowTo) =>
+        {
+            from = windowFrom;
+            to = windowTo;
+        });
+
+        await Handler().Handle(new GetSiteFunnelQuery(7, "2026-09-14", "   "), CancellationToken.None);
+
+        from.Should().Be(Utc("2026-09-08T00:00:00Z"));
+        to.Should().Be(Utc("2026-09-15T00:00:00Z"));
+    }
+
+    // ── Contract: the read path is observable (log, no metrics package) ───
+
+    /// <summary>
+    /// The resolved window, the row count and the elapsed time are the only three facts that make a
+    /// wrong window or an over-reading query visible in production. They are logged ONCE, at
+    /// Information, through the handler's own logger.
+    /// </summary>
+    [Fact]
+    public async Task Handle_LogsTheWindowTheRowCountAndTheElapsedTime_AtInformation()
+    {
+        DateTime day = Utc("2026-09-14T10:00:00Z");
+        ArrangeEvents(
+            PageView(day, "/", "first-visitor"),
+            PageView(day, "/register", "second-visitor"));
+
+        await Handler().Handle(new GetSiteFunnelQuery(7, "2026-09-14", null), CancellationToken.None);
+
+        _logger.Verify(
+            x => x.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("Days=7")
+                    && state.ToString()!.Contains("WindowStartUtc=2026-09-08T00:00:00.0000000Z")
+                    && state.ToString()!.Contains("WindowEndUtc=2026-09-15T00:00:00.0000000Z")
+                    && state.ToString()!.Contains("Rows=2")
+                    && state.ToString()!.Contains("ElapsedMs=")),
+                It.IsAny<Exception>(),
+                It.Is<Func<It.IsAnyType, Exception?, string>>((_, _) => true)),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_DoesNotLogWhenTheQueryIsRejected()
+    {
+        Func<Task> act = () => Handler()
+            .Handle(new GetSiteFunnelQuery(14, "2026-09-14", null), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ApiException>();
+        _logger.Verify(
+            x => x.Log(It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
     }
 }

@@ -6,6 +6,19 @@ using Resources;
 namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
 {
     /// <summary>
+    /// The CLOSED set of funnel windows the dashboard offers. One place decides it so the validator
+    /// (the request pipeline) and the handler (the defensive guard) cannot drift apart: the handler
+    /// must reject exactly what the validator rejects.
+    /// </summary>
+    public static class FunnelWindow
+    {
+        public const int WeekDays = 7;
+        public const int MonthDays = 30;
+
+        public static bool IsSupported(int days) => days is WeekDays or MonthDays;
+    }
+
+    /// <summary>
     /// Reglas del embudo (S4, D5):
     ///
     ///   1. `days` es un conjunto CERRADO (7 o 30): el filtro de fecha del dashboard solo ofrece esas
@@ -24,7 +37,7 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
         public GetSiteFunnelQueryValidator(IStringLocalizer<I18n> localizer)
         {
             RuleFor(x => x.Days)
-                .Must(days => days is 7 or 30)
+                .Must(FunnelWindow.IsSupported)
                 .WithMessage(localizer["ApiRequestInvalid"]);
 
             RuleFor(x => x.Today)

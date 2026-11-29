@@ -5,10 +5,11 @@ using Application.Exceptions;
 using Application.Features.Management.Usages.Queries.GetStoreLastWeekUsages;
 using Application.ResponseModels;
 using Domain.Common.Enums;
-using Domain.Entities.SiteTelemetry;
 using Domain.Interfaces.Repositories;
 using Microsoft.Extensions.Localization;
+using Microsoft.Extensions.Logging;
 using Resources;
+using System.Diagnostics;
 using System.Net;
 
 namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
@@ -34,13 +35,16 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
         private readonly IHttpContextService _httpContextService;
         private readonly ISiteEventRepository _siteEventRepository;
         private readonly IStringLocalizer<I18n> _localizer;
+        private readonly ILogger<GetSiteFunnelQueryHandler> _logger;
 
         public GetSiteFunnelQueryHandler(IHttpContextService httpContextService,
-            ISiteEventRepository siteEventRepository, IStringLocalizer<I18n> localizer)
+            ISiteEventRepository siteEventRepository, IStringLocalizer<I18n> localizer,
+            ILogger<GetSiteFunnelQueryHandler> logger)
         {
             _httpContextService = httpContextService;
             _siteEventRepository = siteEventRepository;
             _localizer = localizer;
+            _logger = logger;
         }
 
         public async Task<ResponseResult<SiteFunnelDto>> Handle(GetSiteFunnelQuery query,
@@ -51,6 +55,13 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
             // (mismo patrón que GetStoreLastUsagesQueryHandler).
             if (!_httpContextService.IsSuperAdmin)
                 throw new ApiException(_localizer["UserNotFound"], HttpStatusCode.BadRequest);
+
+            // Misma decisión defensiva para la ventana: el validador ya rechaza cualquier `days` que
+            // no sea 7 o 30, pero una query que esquiva el pipeline no debe poder reservar arreglos de
+            // tamaño arbitrario ni leer una ventana sin límite. `FunnelWindow` es la única fuente del
+            // conjunto cerrado, así que el validador y esta guarda no pueden divergir.
+            if (!FunnelWindow.IsSupported(query.Days))
+                throw new ApiException(_localizer["ApiRequestInvalid"], HttpStatusCode.BadRequest);
 
             // Contrato de buckets DENSOS (S5): EXACTAMENTE Days buckets, uno por día de calendario
             // desde (Today - (Days-1)) hasta Today inclusive. Un día sin eventos vale un 0 explícito,
@@ -78,7 +89,9 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
 
             // UNA lectura de la ventana (D6) y agregación en memoria: `OccurredAt.Date` no se traduce
             // en Npgsql sobre `timestamp with time zone`, así que agrupar en la base no es una opción.
-            IReadOnlyList<SiteEvent> events = await _siteEventRepository.GetEventsInRangeAsync(
+            // La lectura trae solo cuatro columnas (SiteEventFunnelRow), no la entidad completa.
+            long startTimestamp = Stopwatch.GetTimestamp();
+            IReadOnlyList<SiteEventFunnelRow> events = await _siteEventRepository.GetEventsInRangeAsync(
                 dayStartsUtc[0], dayEndsUtc[days - 1], cancellationToken);
 
             // S2: visitantes únicos por día para las tres páginas (mismo VisitorHash dos veces en el
@@ -96,7 +109,7 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                 loginPageVisitors[index] = new HashSet<string>(StringComparer.Ordinal);
             }
 
-            foreach (SiteEvent siteEvent in events)
+            foreach (SiteEventFunnelRow siteEvent in events)
             {
                 int bucket = FindBucket(siteEvent.OccurredAt, dayStartsUtc, dayEndsUtc);
                 if (bucket < 0)
@@ -134,6 +147,16 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                 registerPage[index] = registerPageVisitors[index].Count;
                 loginPage[index] = loginPageVisitors[index].Count;
             }
+
+            // Observabilidad del camino de lectura: qué ventana se resolvió realmente, cuántas filas
+            // trajo la base y cuánto costó. Sin esto, una ventana mal calculada o un Npgsql que
+            // materializa de más son invisibles en producción.
+            _logger.LogInformation(
+                "Site funnel read: Days={Days} TimeZone={TimeZone} WindowStartUtc={WindowStartUtc:o} " +
+                "WindowEndUtc={WindowEndUtc:o} Rows={RowCount} ElapsedMs={ElapsedMilliseconds}.",
+                days, timeZone.Id, DateTime.SpecifyKind(dayStartsUtc[0], DateTimeKind.Utc),
+                DateTime.SpecifyKind(dayEndsUtc[days - 1], DateTimeKind.Utc), events.Count,
+                (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
 
             return ResponseResult.Success(new SiteFunnelDto
             {

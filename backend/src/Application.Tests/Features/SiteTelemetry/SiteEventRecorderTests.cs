@@ -30,6 +30,7 @@ public class SiteEventRecorderTests
     private readonly Mock<ISiteEventRepository> _siteEventRepository = new();
     private readonly Mock<IApplicationUnitOfWork> _unitOfWork = new();
     private readonly Mock<IHttpContextService> _httpContextService = new();
+    private readonly Mock<ILogger<SiteEventRecorder>> _logger = new();
 
     public SiteEventRecorderTests()
     {
@@ -42,7 +43,7 @@ public class SiteEventRecorderTests
         _siteEventRepository.Object,
         _unitOfWork.Object,
         _httpContextService.Object,
-        Mock.Of<ILogger<SiteEventRecorder>>());
+        _logger.Object);
 
     private List<SiteEvent> CapturePersisted()
     {
@@ -127,10 +128,12 @@ public class SiteEventRecorderTests
     }
 
     /// <summary>
-    /// D2: telemetry is best effort. It saves once, on the request's scoped unit of work.
+    /// D2: telemetry is best effort. It saves ONCE, on the request's scoped unit of work — it does
+    /// not open a transaction of its own (the scoped unit is shared with the action that produced
+    /// the event), which is exactly the shared-scope coupling the interface documents.
     /// </summary>
     [Fact]
-    public async Task RecordRegistrationAsync_CommitsItsOwnUnitOfWork()
+    public async Task RecordRegistrationAsync_SavesOnceOnTheRequestScopedUnitOfWork()
     {
         CapturePersisted();
 
@@ -160,10 +163,11 @@ public class SiteEventRecorderTests
 
     /// <summary>
     /// A client that disconnects after the action was committed is a benign cancellation, not an
-    /// outage: it must not surface as an error and must never propagate.
+    /// outage: it must stay out of the error channel and must never propagate. The caller's token IS
+    /// cancelled here, which is the only case the narrowed catch swallows.
     /// </summary>
     [Fact]
-    public async Task RecordLoginSuccessAsync_WhenTheRequestIsCancelled_DoesNotPropagate()
+    public async Task RecordLoginSuccessAsync_WhenTheCallersTokenIsCancelled_LogsAtInformationAndDoesNotPropagate()
     {
         CapturePersisted();
         using var cts = new CancellationTokenSource();
@@ -175,6 +179,57 @@ public class SiteEventRecorderTests
         Func<Task> act = () => Recorder().RecordLoginSuccessAsync(cts.Token);
 
         await act.Should().NotThrowAsync();
+        _logger.Verify(
+            x => x.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+        _logger.Verify(
+            x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    /// <summary>
+    /// An <see cref="OperationCanceledException"/> whose token is NOT cancelled is a SERVER-side
+    /// timeout (the save gave up on its own), not a client disconnect. It must reach the error
+    /// channel so an outage is visible — and it must still never propagate (D2).
+    /// </summary>
+    [Fact]
+    public async Task RecordRegistrationAsync_WhenTheSaveTimesOutWithoutTheCallerCancelling_LogsAnErrorAndDoesNotPropagate()
+    {
+        CapturePersisted();
+        _unitOfWork
+            .Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException("the command timed out"));
+
+        Func<Task> act = () => Recorder().RecordRegistrationAsync(CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        _logger.Verify(
+            x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once,
+            "a server-side timeout is an outage, not a benign client cancellation");
+        _logger.Verify(
+            x => x.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
     }
 
     [Fact]

@@ -38,15 +38,27 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 
 ### T4 backlog (review findings still open, to be closed at the end)
 
+Backend (T4a):
+
 1. `GetSiteFunnelQuery` does not re-validate `Days` in the handler: a caller that bypasses the FluentValidation pipeline allocates arrays of an arbitrary size and reads an unbounded window. Mirror the SuperAdmin guard decision.
-2. `SiteEventRepository.GetEventsInRangeAsync` materializes full entities for up to 30 days: project only `OccurredAt`, `Kind`, `Path`, `VisitorHash`, and consider an explicit cap.
-3. The read path has no observability (no log of window, row count or elapsed time), so a slow or memory-pressured funnel request is invisible.
-4. `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract.
-5. The recorder's cancellation catch demotes every `OperationCanceledException` to Information, hiding a server-side timeout: narrow it with `when (cancellationToken.IsCancellationRequested)`.
-6. No test pins the `RegisterCommand` telemetry ordering or its failure paths (notification/service throws, later commit retrying a failed insert).
+2. `SiteEventRepository.GetEventsInRangeAsync` materializes full entities for up to 30 days: project only `OccurredAt`, `Kind`, `Path`, `VisitorHash`.
+3. The read path has no observability: log the window, the row count and the elapsed time.
+4. The recorder's cancellation catch demotes every `OperationCanceledException` to Information, hiding a server-side timeout: narrow it with `when (cancellationToken.IsCancellationRequested)`.
+5. `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract.
+6. No test pins the `RegisterCommand` telemetry ordering or its failure paths (notification/service throws).
 7. The handler's own defensive zone rejection (unresolvable id reaching `Handle`) has no direct test.
-8. Timezone tests depend on the host tzdata/ICU: pin that dependency or make the assertions independent of it.
-9. Neither the EF range predicate nor the controller route/permission wiring is exercised by any test; add integration-level coverage that does not modify existing E2E files.
+8. Timezone tests depend on host tzdata/ICU: use host-independent zones where the DST rule is not the subject, and make the dependency explicit where it is.
+9. Neither the EF range predicate nor the controller route/permission wiring is exercised by any test: add NEW integration coverage (new E2E file only; existing E2E files stay untouched).
+
+Frontend (T4b):
+
+10. `R2-CATCH-SILENT`: the funnel `catch {}` and the `succeeded:false` path discard every failure with no stated intent.
+11. `R2-FUNNEL-URL-DUP`: the service test rebuilds the URL instead of asserting a fixed contract.
+12. `R2-MOCK-SHAPE`: an untyped `vi.mock` stub returns a shape the service cannot produce.
+13. `R3-CLOCK-FLAKE`: the URL test recomputes `today` from the real clock after the call.
+14. `R3-SHAPE-GUARD`: the render reduces `funnel[metric.series]` without checking the series exists, so a partial payload blanks the dashboard.
+15. `R3-UTC-HOST-TEST`: the local-vs-UTC helper throws on a UTC host.
+16. `R3-RACE` is already fixed in `79cde2db` (kept here only for traceability).
 
 
 
