@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useIntl } from 'react-intl';
 import { superAdminLoader } from '~/auth/routes/loaders';
 import { usageHttpService } from '~/admin/dashboard/lib/services/usage-http-service';
@@ -77,9 +77,14 @@ export function AdminDashboardPage() {
   const [activeStoreCount, setActiveStoreCount] = useState(0);
   const [funnel, setFunnel] = useState<SiteFunnel | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  const requestIdRef = useRef(0);
 
   const loadData = useCallback(
     async (view: '7days' | '30days') => {
+      // Switching the 7/30 filter while a request is in flight starts a second
+      // loadData; both must not write state. Only the newest request may land.
+      const requestId = ++requestIdRef.current;
+      const isStale = () => requestId !== requestIdRef.current;
       setCategories(view === '7days' ? getDiasSemana() : getDias30());
       setData([]);
       setOwnerNamesPerDay([]);
@@ -91,20 +96,24 @@ export function AdminDashboardPage() {
           view === '7days'
             ? await usageHttpService.getStoresLastWeek()
             : await usageHttpService.getStoresLastMonth();
+        if (isStale()) return;
         if (res.succeeded && res.data) {
           setData(res.data.storeUsagesCountDays);
           setOwnerNamesPerDay(res.data.ownerNamesPerDay ?? []);
           setActiveStoreCount(res.data.activeStoreCount ?? 0);
         }
       } catch (error) {
+        if (isStale()) return;
         setError(formatMessage({ id: httpErrorKey(error, 'ADMIN_DASHBOARD.ERROR') }));
       }
       try {
         const res = await siteFunnelHttpService.getFunnel(view === '7days' ? 7 : 30);
+        if (isStale()) return;
         if (res.succeeded && res.data) {
           setFunnel(res.data);
         }
       } catch {
+        if (isStale()) return;
         setFunnel(undefined);
       }
     },

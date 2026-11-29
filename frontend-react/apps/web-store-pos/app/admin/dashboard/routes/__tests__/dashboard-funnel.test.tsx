@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import type { BaseResponseModel } from '@store-mgmt/domain';
 import type { SiteFunnel } from '~/admin/dashboard/lib/services/site-funnel-http-service';
@@ -141,6 +141,49 @@ describe('AdminDashboardPage — funnel cells', () => {
     });
     expect(screen.getByTestId('site-funnel-registrations')).toHaveTextContent('120');
     expect(screen.getByTestId('site-funnel-authentications')).toHaveTextContent('150');
+  });
+
+  it('ignores a stale 7-day funnel response that resolves after the 30-day one', async () => {
+    const { siteFunnelHttpService } = await import(
+      '~/admin/dashboard/lib/services/site-funnel-http-service'
+    );
+    let resolveWeek!: (value: BaseResponseModel<SiteFunnel>) => void;
+    const weekPending = new Promise<BaseResponseModel<SiteFunnel>>((resolve) => {
+      resolveWeek = resolve;
+    });
+    vi.mocked(siteFunnelHttpService.getFunnel).mockImplementation((days: number) =>
+      days === 7 ? weekPending : Promise.resolve(funnelResponse(MONTH)),
+    );
+
+    const { AdminDashboardPage } = await import('../dashboard');
+    render(
+      <Wrapper>
+        <AdminDashboardPage />
+      </Wrapper>,
+    );
+
+    await waitFor(() => {
+      expect(siteFunnelHttpService.getFunnel).toHaveBeenCalledWith(7);
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: esMessages['ADMIN_DASHBOARD.LAST_30_DAYS'] }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('site-funnel-landing')).toHaveTextContent('465');
+    });
+
+    await act(async () => {
+      resolveWeek(funnelResponse(WEEK));
+      await weekPending;
+    });
+
+    expect(screen.getByTestId('site-funnel-landing')).toHaveTextContent('465');
+    expect(screen.getByTestId('site-funnel-registrations')).toHaveTextContent('120');
+    expect(screen.getByTestId('site-funnel-authentications')).toHaveTextContent('150');
+    expect(screen.getByTestId('site-funnel-landing')).not.toHaveTextContent('28');
+    expect(screen.queryByText(esMessages['ADMIN_DASHBOARD.ERROR'])).not.toBeInTheDocument();
   });
 
   it('keeps the dashboard intact when the funnel call fails', async () => {
