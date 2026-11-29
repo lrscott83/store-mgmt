@@ -1,0 +1,60 @@
+# Site funnel metrics — SuperAdmin dashboard
+
+Objective: add five funnel metrics to the SuperAdmin dashboard inside its existing 7/30-day filter.
+Branch: `feature/site-funnel-metrics`. Delivery strategy: ask-on-risk. Test runners: `dotnet test` (xUnit), `pnpm vitest` + `pnpm typecheck` (frontend-react).
+
+## Specs
+
+S1. The SuperAdmin dashboard (`frontend-react/apps/web-store-pos/app/admin/dashboard/routes/dashboard.tsx`) MUST show five additional metrics, governed by the SAME existing date filter (`7 days` / `30 days`):
+
+- visitors reaching the landing page (`/`)
+- visitors reaching the register page (`/register`)
+- completed registrations
+- visitors reaching the login page (`/login`)
+- successful authentications
+
+S2. "Cantidad de usuarios" for the three page metrics MUST be counted as UNIQUE DAILY VISITORS: `COUNT(DISTINCT VisitorHash)` per day, not raw page views.
+
+S3. Completed registrations and successful authentications MUST be recorded as new anonymous events in the existing `SiteEvent` table, through new `SiteEventKind` members. `Kind` is stored as `integer` with no check constraint, so no database migration is required for the new members.
+
+S4. The day axis MUST follow the CLIENT's timezone, never a fixed zone and never the server's `UtcNow`. The request MUST carry `today` (`yyyy-MM-dd`, the viewer's own calendar day, built from local parts) and `timeZone` (the IANA zone from `Intl.DateTimeFormat().resolvedOptions().timeZone`). The server MUST resolve the zone with `TimeZoneInfo`, compute each day's UTC boundaries, and handle DST (23/25-hour days) correctly. A missing `timeZone` falls back to UTC; a present but invalid zone MUST fail validation with 400 through the FluentValidation pipeline.
+
+S5. The response MUST contain exactly N dense per-day buckets (N = 7 or 30), including explicit `0` for days without events, so the frontend maps bucket index to day label 1:1 with no shift (same contract as `GetStoreLastUsagesQuery.cs:47-51`).
+
+S6. The read endpoint MUST be SuperAdmin-only: `[HasPermission(StoreRoleFeatures.SuperAdmin)]` on the action and an `IsSuperAdmin` check inside the handler, mirroring `UsagesController` / `GetStoreLastUsagesQuery.cs:44-45`.
+
+S7. Hard constraints: `frontend/` (Angular) is legacy and MUST NOT be read or modified; existing E2E tests (`backend/src/SMCA.WebApi.E2ETests/**`, `frontend-react/e2e/**` including `e2e/support/**`) MUST NOT be modified — new coverage goes in NEW files.
+
+S8. Every work-unit commit carries its own RDD review: assess `--committed-only --base-ref <parent of that commit>` with no untracked files and no dirty tracked changes.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 — Backend write path: new kinds, catalog paths, event factories, `IHttpContextService.UserAgent`, `ISiteEventRecorder` + implementation, hooks in Login/Register, unit tests | S3, S7 | delegated (writer) | pending | — |
+| T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | pending | — |
+| T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | pending | — |
+
+### Decisions
+
+D1. Authentication and registration events are NOT bot-filtered. A successful login or a completed registration is an authenticated action that really happened; the bot filter protects page-view traffic only. Page views keep their existing write-time filter untouched.
+
+D2. Telemetry is best-effort. It is written AFTER the authentication/registration commit, in its own unit-of-work save, inside a try/catch that logs and never throws: telemetry must never break login or registration (same philosophy already documented in `RecordSitePageViewsCommand`).
+
+D3. The recorder reuses the existing invariants rather than re-implementing them: `SiteTelemetryHash.Visitor`/`Session` for the hashes, `CatalogDeviceClassifier.Resolve` for the device type, `CatalogSourceClassifier.Resolve` for the source. `IHttpContextService` gains a `UserAgent` property because the hashes are (day + IP + UA) and the abstraction does not expose the UA today; both implementations (`SMCA.WebApi/Services/HttpContextService.cs`, `WebApiTest/Services/HttpContextService.cs`) must implement it.
+
+D4. Server-authored paths live in `SiteEventCatalog` as constants (like `ManualHtmlPath` already does), not as literals at the call site: `RegistrationPath = "/register"`, `LoginSuccessPath = "/login"`.
+
+D5. Read endpoint is a new `SiteTelemetryController` at `GET ~/api/v1/site-telemetry/funnel?today=&days=&timeZone=`, SuperAdmin-only at class level plus an `IsSuperAdmin` check in the handler. The 7/30 window is `days`, so the frontend makes ONE call instead of one per window.
+
+D6. Aggregation is done in memory over the window rows (the same choice `GetStoreLastUsagesQuery` and the per-store catalog aggregate already document), because `OccurredAt.Date` does not translate in Npgsql. Per-day UTC boundaries come from `TimeZoneInfo`; DST is handled with `TimeZoneInfoOptions.NoThrowOnInvalidTime` because `America/Havana` starts DST AT midnight, which makes 00:00 an invalid local time on that day.
+
+## Log
+
+L1 (2026-11-29, user request, verbatim):
+
+> necesito entonces que en dashboard del SuperAdmin adicionar en el mismo filtro por fecha la cantidad de usuario que llegan al landing, los que llegan al register, los que se registran, los que llegan al login y los que se autentican. Recuerda usar los subagentes para el explorer, para el worker y las tareas que debes usar los subagentes. Usa codegraph para las cosas que debes usarlo y no usar grep o otro comando para esos casos. Ademas tienes que hacer RDD cada vez que toque. Cualquier duda me preguntas para que no asumas nada de nada.
+
+L2 (2026-11-29, decisions confirmed by the user): unique daily visitors for the three page metrics; new `SiteEvent` events for registrations and authentications; metrics live inside the existing 7/30 filter; day axis follows the client's timezone.
+
+L3 (2026-11-29, evidence): `SiteEventKind` values are `PageView=1`, `ManualView=2`; `Kind` column is `integer` with no check constraint, so new members need no migration. `SiteEvent` is append-only with no aggregate read today (`ISiteEventRepository.cs:6-15`). `LoginCommandHandler` writes only a `RefreshToken`; no login audit exists anywhere in `backend/src`.
