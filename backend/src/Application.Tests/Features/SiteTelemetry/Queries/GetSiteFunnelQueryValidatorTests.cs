@@ -45,7 +45,7 @@ public class GetSiteFunnelQueryValidatorTests
     [InlineData(7)]
     [InlineData(30)]
     public void Validate_WithASupportedWindow_IsValid(int days)
-        => Validate(days, "2026-09-14", "America/Havana").IsValid.Should().BeTrue();
+        => Validate(days, "2026-09-14", "UTC").IsValid.Should().BeTrue();
 
     [Theory]
     [InlineData(0)]
@@ -56,7 +56,7 @@ public class GetSiteFunnelQueryValidatorTests
     [InlineData(-7)]
     public void Validate_WithAnUnsupportedWindow_IsInvalid(int days)
     {
-        ValidationResult result = Validate(days, "2026-09-14", "America/Havana");
+        ValidationResult result = Validate(days, "2026-09-14", "UTC");
 
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(error => error.PropertyName == nameof(GetSiteFunnelQuery.Days));
@@ -90,7 +90,7 @@ public class GetSiteFunnelQueryValidatorTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData("America/Havana")]
+    [InlineData("UTC")]
     [InlineData("Europe/Madrid")]
     [InlineData("UTC")]
     public void Validate_WithAMissingOrResolvableTimeZone_IsValid(string? timeZone)

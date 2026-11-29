@@ -36,21 +36,13 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 | T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | done | `13b9ff48`, correction `79cde2db` |
 | T4 — Hardening from the reviews (all findings NOT fixed yet), delivered LAST | S2, S4, S6 | delegated (writer) | pending | — |
 
-### T4 backlog (review findings still open, to be closed at the end)
+### T4 backlog
 
-Backend (T4a):
+**Closed in `a081069f` (backend, reviewed):** items 1-9 — handler-side `Days` guard sharing `FunnelWindow` with the validator, projected range read (`SiteEventFunnelRow`), read-path log (window, rows, elapsed), cancellation catch narrowed with `when (cancellationToken.IsCancellationRequested)`, recorder test renamed, Register ordering/short-circuit/never-throws pinned, handler zone-rejection test, host-independent bucketing, and a NEW E2E file for route + permission + real EF projection.
 
-1. `GetSiteFunnelQuery` does not re-validate `Days` in the handler: a caller that bypasses the FluentValidation pipeline allocates arrays of an arbitrary size and reads an unbounded window. Mirror the SuperAdmin guard decision.
-2. `SiteEventRepository.GetEventsInRangeAsync` materializes full entities for up to 30 days: project only `OccurredAt`, `Kind`, `Path`, `VisitorHash`.
-3. The read path has no observability: log the window, the row count and the elapsed time.
-4. The recorder's cancellation catch demotes every `OperationCanceledException` to Information, hiding a server-side timeout: narrow it with `when (cancellationToken.IsCancellationRequested)`.
-5. `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract.
-6. No test pins the `RegisterCommand` telemetry ordering or its failure paths (notification/service throws).
-7. The handler's own defensive zone rejection (unresolvable id reaching `Handle`) has no direct test.
-8. Timezone tests depend on host tzdata/ICU: use host-independent zones where the DST rule is not the subject, and make the dependency explicit where it is.
-9. Neither the EF range predicate nor the controller route/permission wiring is exercised by any test: add NEW integration coverage (new E2E file only; existing E2E files stay untouched).
+**Closed in the follow-up commit (backend, reviewed):** the DST proof no longer depends on host tzdata — the boundary math moved to `LocalDayBoundary.StartUtc(DateOnly, TimeZoneInfo)` and is pinned with a `CreateCustomTimeZone` rule whose DST starts at midnight (23-hour day), so the same input gives the same result everywhere. The bucketing test now supplies `Etc/GMT+5` and asserts a shift the UTC fallback cannot produce, so "the zone is honored" is actually proved.
 
-Frontend (T4b):
+**Still open (frontend, T4b):**
 
 10. `R2-CATCH-SILENT`: the funnel `catch {}` and the `succeeded:false` path discard every failure with no stated intent.
 11. `R2-FUNNEL-URL-DUP`: the service test rebuilds the URL instead of asserting a fixed contract.
@@ -59,6 +51,14 @@ Frontend (T4b):
 14. `R3-SHAPE-GUARD`: the render reduces `funnel[metric.series]` without checking the series exists, so a partial payload blanks the dashboard.
 15. `R3-UTC-HOST-TEST`: the local-vs-UTC helper throws on a UTC host.
 16. `R3-RACE` is already fixed in `79cde2db` (kept here only for traceability).
+
+**Accepted, needs an owner decision (not a mechanical fix):**
+
+17. The funnel window read still has no row cap (resilience lens, pre-existing). Projection cut the columns, not the cardinality. A cap silently undercounts a 30-day window, so this is a product tradeoff — cap + undercount vs. an unbounded read — not something to decide inside a hardening task.
+
+**Accepted, inherent:**
+
+18. `GetSiteFunnelQueryValidatorTests` still resolves one real non-UTC id (`Europe/Madrid`); accepting IANA ids at runtime inherently needs tzdata. The duplicate `[InlineData("UTC")]` row xUnit collapses is cosmetic dead weight.
 
 
 

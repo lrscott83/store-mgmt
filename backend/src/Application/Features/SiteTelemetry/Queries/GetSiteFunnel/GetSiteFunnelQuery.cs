@@ -83,8 +83,8 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
             for (int index = 0; index < days; index++)
             {
                 DateOnly localDay = firstDay.AddDays(index);
-                dayStartsUtc[index] = LocalDayStartUtc(localDay, timeZone);
-                dayEndsUtc[index] = LocalDayStartUtc(localDay.AddDays(1), timeZone);
+                dayStartsUtc[index] = LocalDayBoundary.StartUtc(localDay, timeZone);
+                dayEndsUtc[index] = LocalDayBoundary.StartUtc(localDay.AddDays(1), timeZone);
             }
 
             // UNA lectura de la ventana (D6) y agregación en memoria: `OccurredAt.Date` no se traduce
@@ -183,30 +183,6 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                 return resolved;
 
             throw new ApiException(_localizer["ApiRequestInvalid"], HttpStatusCode.BadRequest);
-        }
-
-        /// <summary>
-        /// Medianoche LOCAL del día convertida a UTC, sin excepción aunque ese instante no exista.
-        ///
-        /// `America/Havana` arranca el DST A MEDIANOCHE, así que `00:00` local del día de cambio no
-        /// existe y la conversión estricta (`TimeZoneInfo.ConvertTimeToUtc(DateTime, TimeZoneInfo)`)
-        /// lanzaría `ArgumentException`. La sobrecarga que recibe `TimeZoneInfoOptions.NoThrowOnInvalidTime`
-        /// NO es pública en .NET (el enum es interno), así que se usa su equivalente documentado:
-        /// <see cref="TimeZoneInfo.GetUtcOffset(DateTime)"/> NUNCA lanza y, para una hora inválida,
-        /// devuelve el offset ESTÁNDAR — es decir, interpreta el instante con el offset previo al
-        /// salto, que es exactamente la semántica de `NoThrowOnInvalidTime`. Para una hora ambigua
-        /// también devuelve el estándar. Restar el offset es la misma cuenta que hace la conversión.
-        ///
-        /// El día de cambio queda entonces con la duración que de verdad existió (23 horas en este
-        /// caso): el FIN de cada bucket es el inicio del día SIGUIENTE, no un "+24h".
-        /// </summary>
-        private static DateTime LocalDayStartUtc(DateOnly localDay, TimeZoneInfo timeZone)
-        {
-            DateTime localMidnight = DateTime.SpecifyKind(
-                localDay.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
-
-            TimeSpan offset = timeZone.GetUtcOffset(localMidnight);
-            return DateTime.SpecifyKind(localMidnight - offset, DateTimeKind.Utc);
         }
 
         /// <summary>

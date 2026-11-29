@@ -258,11 +258,11 @@ public class GetSiteFunnelQueryHandlerTests
     // ── Contract: the day axis follows the viewer's zone (S4) ────────────
 
     /// <summary>
-    /// Non-DST bucketing, proven HOST-INDEPENDENTLY: the zone is supplied explicitly
-    /// (<see cref="TimeZoneInfo.Utc"/>, which every BCL provides on every host) instead of an IANA id
-    /// whose tzdata/ICU presence depends on the machine. Two events that straddle a UTC midnight land
-    /// in different buckets, so an explicitly supplied zone is honored and not silently ignored —
-    /// `Handle_WithMissingTimeZone_BucketsOnUtc` covers the missing-zone fallback separately.
+    /// Supplies <see cref="TimeZoneInfo.Utc"/> explicitly (an id every host resolves) and pins the UTC
+    /// split, so an explicitly supplied UTC zone keeps behaving exactly like the missing-zone fallback
+    /// (`Handle_WithMissingTimeZone_BucketsOnUtc`). This test alone proves NOTHING about the zone being
+    /// honored — its output is byte-identical to the fallback path — so the discriminating proof is
+    /// `Handle_WithANonUtcFixedOffsetTimeZone_ShiftsTheBoundaryOffUtcMidnight` below.
     /// </summary>
     [Fact]
     public async Task Handle_WithSuppliedUtcTimeZone_BucketsOnUtcDaysWithoutHostTzData()
@@ -277,6 +277,36 @@ public class GetSiteFunnelQueryHandlerTests
         result.Data.LandingVisitors.Should().HaveCount(7);
         result.Data.LandingVisitors[5].Should().Be(1, "23:30Z on Mar 7 belongs to the 2026-03-07 bucket");
         result.Data.LandingVisitors[6].Should().Be(1, "02:00Z on Mar 8 belongs to the 2026-03-08 bucket");
+    }
+
+    /// <summary>
+    /// A NON-UTC zone, which is the only way to tell "the caller's zone is honored" from "the zone
+    /// was ignored": on UTC both events below fall in the same bucket, so a handler that silently
+    /// discarded the zone could not produce this split.
+    ///
+    /// `Etc/GMT+5` is UTC-5 (the POSIX sign inversion), a fixed-offset id every tzdata/ICU build
+    /// provides. Fixed offset on purpose: no DST rule is involved here, so the assertion does not
+    /// depend on the host's transition data. The DST rule has its own host-independent proof in
+    /// `LocalDayBoundaryTests`.
+    /// </summary>
+    [Fact]
+    public async Task Handle_WithANonUtcFixedOffsetTimeZone_ShiftsTheBoundaryOffUtcMidnight()
+    {
+        ArrangeEvents(
+            // 04:00Z on Mar 8 is still 23:00 on Mar 7 in a UTC-5 zone: shortly after UTC midnight,
+            // and therefore in the PREVIOUS local day.
+            PageView(Utc("2026-03-08T04:00:00Z"), "/", "before-local-midnight"),
+            // 05:00Z on Mar 8 is exactly 00:00 local on Mar 8.
+            PageView(Utc("2026-03-08T05:00:00Z"), "/", "local-midnight"));
+
+        var result = await Handler().Handle(
+            new GetSiteFunnelQuery(7, "2026-03-08", "Etc/GMT+5"), CancellationToken.None);
+
+        result.Data.LandingVisitors.Should().HaveCount(7);
+        result.Data.LandingVisitors[5].Should().Be(1,
+            "04:00Z belongs to 2026-03-07 in a UTC-5 zone — the UTC path would put it on 2026-03-08");
+        result.Data.LandingVisitors[6].Should().Be(1,
+            "05:00Z is local midnight of 2026-03-08");
     }
 
     /// <summary>
@@ -295,36 +325,6 @@ public class GetSiteFunnelQueryHandlerTests
 
         result.Data.LandingVisitors[5].Should().Be(1);
         result.Data.LandingVisitors[6].Should().Be(1);
-    }
-
-    /// <summary>
-    /// `America/Havana` starts DST AT midnight, so 00:00 local on 2026-03-08 does not exist and
-    /// `TimeZoneInfo.ConvertTimeToUtc` throws unless it is asked not to. The window that ends on
-    /// that day must therefore resolve without throwing, and every event of that local day must
-    /// still land in one bucket (nothing lost, nothing double-counted). The assertions are on the
-    /// OBSERVED bucketing, not on an assumed 23-hour day.
-    ///
-    /// HOST DEPENDENCY, explicit on purpose: unlike the rest of the suite this test CANNOT be made
-    /// host-independent — the DST-start-at-midnight rule IS the subject, and only a zone with that
-    /// rule exercises it. It requires the host to resolve `America/Havana` (tzdata on Linux,
-    /// ICU-backed IANA ids on Windows). If the zone is unresolvable the handler answers 400 and this
-    /// test fails loudly, which is the intended signal: the DST rule was not exercised.
-    /// </summary>
-    [Fact]
-    public async Task Handle_WithHavanaTimeZone_HandlesTheDstStartDay()
-    {
-        ArrangeEvents(
-            PageView(Utc("2026-03-08T12:00:00Z"), "/register", "dst-midday"),
-            PageView(Utc("2026-03-09T03:30:00Z"), "/register", "dst-late-night"));
-
-        var result = await Handler()
-            .Handle(new GetSiteFunnelQuery(7, "2026-03-08", "America/Havana"), CancellationToken.None);
-
-        result.Data.RegisterPageVisitors.Should().HaveCount(7);
-        result.Data.RegisterPageVisitors.Sum().Should().Be(2,
-            "the DST-start day is still one bucket: no event is lost");
-        result.Data.RegisterPageVisitors[6].Should().Be(2,
-            "both events fall on the viewer's 2026-03-08");
     }
 
     // ── Contract: SuperAdmin only (S6) ───────────────────────────────────
