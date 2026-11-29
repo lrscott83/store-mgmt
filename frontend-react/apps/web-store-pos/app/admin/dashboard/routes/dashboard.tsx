@@ -42,6 +42,16 @@ function sumSeries(series: readonly number[]): number {
   return series.reduce((total, value) => total + value, 0);
 }
 
+/**
+ * A partial or skewed payload (a missing or non-array series) would throw inside
+ * `sumSeries` and take the whole dashboard down with it, so the funnel is treated
+ * as usable only when all five series are arrays.
+ */
+function isUsableFunnel(value: SiteFunnel | undefined): value is SiteFunnel {
+  if (!value) return false;
+  return FUNNEL_METRICS.every((metric) => Array.isArray(value[metric.series]));
+}
+
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 export function getDiasSemana(today: Date = new Date()): string[] {
@@ -106,11 +116,17 @@ export function AdminDashboardPage() {
         if (isStale()) return;
         setError(formatMessage({ id: httpErrorKey(error, 'ADMIN_DASHBOARD.ERROR') }));
       }
+      // The funnel is a secondary panel, so it degrades silently on purpose: a
+      // failure here must never blank the dashboard the way the usage call above
+      // does by setting `error`. Both failure modes — a rejection and a
+      // `succeeded: false` envelope — drop the funnel and leave the rest intact.
       try {
         const res = await siteFunnelHttpService.getFunnel(view === '7days' ? 7 : 30);
         if (isStale()) return;
-        if (res.succeeded && res.data) {
+        if (res.succeeded) {
           setFunnel(res.data);
+        } else {
+          setFunnel(undefined);
         }
       } catch {
         if (isStale()) return;
@@ -135,6 +151,7 @@ export function AdminDashboardPage() {
     value: data[i] || 0,
     owners: ownerNamesPerDay[i] ?? [],
   }));
+  const usableFunnel = isUsableFunnel(funnel) ? funnel : undefined;
 
   useEffect(() => {
     loadData('7days');
@@ -194,7 +211,7 @@ export function AdminDashboardPage() {
             <p className="mt-4 text-xs text-gray-500">
               {`${formatMessage({ id: 'ADMIN_DASHBOARD.TOTAL' })}: ${total} | ${formatMessage({ id: 'ADMIN_DASHBOARD.AVERAGE' })}: ${promedio.toFixed(2)}`}
             </p>
-            {funnel && (
+            {usableFunnel && (
               <div className="mt-4">
                 <Card padding="tight" title={formatMessage({ id: 'ADMIN_DASHBOARD.FUNNEL_TITLE' })}>
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -207,7 +224,7 @@ export function AdminDashboardPage() {
                           className="text-xl font-semibold"
                           data-testid={`site-funnel-${metric.id}`}
                         >
-                          {sumSeries(funnel[metric.series])}
+                          {sumSeries(usableFunnel[metric.series])}
                         </div>
                       </div>
                     ))}

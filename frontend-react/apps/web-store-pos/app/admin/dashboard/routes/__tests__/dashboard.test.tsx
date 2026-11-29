@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
+import type { BaseResponseModel } from '@store-mgmt/domain';
+import type { SiteFunnel } from '~/admin/dashboard/lib/services/site-funnel-http-service';
 import esMessages from '~/shared/lib/i18n/es';
 
 // ─── superAdminLoader mock ────────────────────────────────────────────────────
@@ -18,11 +20,23 @@ vi.mock('~/admin/dashboard/lib/services/usage-http-service', () => ({
   },
 }));
 
-vi.mock('~/admin/dashboard/lib/services/site-funnel-http-service', () => ({
-  siteFunnelHttpService: {
-    getFunnel: vi.fn().mockResolvedValue({ succeeded: false }),
-  },
-}));
+// The stub carries the full BaseResponseModel envelope the service declares, so a
+// field added to (or removed from) the real contract breaks this mock at typecheck
+// instead of drifting silently behind a partial object literal.
+vi.mock('~/admin/dashboard/lib/services/site-funnel-http-service', () => {
+  const failedFunnel: BaseResponseModel<SiteFunnel> = {
+    succeeded: false,
+    data: null,
+    message: null,
+    actionCode: null,
+    errors: [],
+  };
+  return {
+    siteFunnelHttpService: {
+      getFunnel: vi.fn().mockResolvedValue(failedFunnel),
+    },
+  };
+});
 
 // ─── StoreUsageChart mock (same pattern as statistics-routes.test.tsx: mocks the
 // lazy chart wrapper to keep recharts out of JSDOM; asserts the data contract,

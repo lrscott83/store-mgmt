@@ -206,4 +206,63 @@ describe('AdminDashboardPage — funnel cells', () => {
     expect(screen.queryByTestId('site-funnel-landing')).not.toBeInTheDocument();
     expect(screen.queryByText(esMessages['ADMIN_DASHBOARD.ERROR'])).not.toBeInTheDocument();
   });
+
+  it('keeps the dashboard intact when the envelope reports succeeded: false', async () => {
+    const { siteFunnelHttpService } = await import(
+      '~/admin/dashboard/lib/services/site-funnel-http-service'
+    );
+    vi.mocked(siteFunnelHttpService.getFunnel).mockResolvedValue({
+      succeeded: false,
+      data: null,
+      message: 'Internal server error',
+      actionCode: 500,
+      errors: [],
+    });
+
+    const { AdminDashboardPage } = await import('../dashboard');
+    render(
+      <Wrapper>
+        <AdminDashboardPage />
+      </Wrapper>,
+    );
+
+    await waitFor(() => {
+      expect(siteFunnelHttpService.getFunnel).toHaveBeenCalledWith(7);
+    });
+    await act(async () => {});
+
+    expect(screen.getByTestId('admin-active-stores-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('store-usage-chart')).toHaveTextContent('store-usage-chart(7)');
+    expect(screen.queryByTestId('site-funnel-landing')).not.toBeInTheDocument();
+    expect(screen.queryByText(esMessages['ADMIN_DASHBOARD.ERROR'])).not.toBeInTheDocument();
+  });
+
+  it('keeps the dashboard intact when the funnel payload is partial', async () => {
+    const { siteFunnelHttpService } = await import(
+      '~/admin/dashboard/lib/services/site-funnel-http-service'
+    );
+    vi.mocked(siteFunnelHttpService.getFunnel).mockResolvedValue(
+      funnelResponse({
+        landingVisitors: [1, 2, 3],
+        registerPageVisitors: [1],
+      } as unknown as SiteFunnel),
+    );
+
+    const { AdminDashboardPage } = await import('../dashboard');
+    render(
+      <Wrapper>
+        <AdminDashboardPage />
+      </Wrapper>,
+    );
+
+    await waitFor(() => {
+      expect(siteFunnelHttpService.getFunnel).toHaveBeenCalledWith(7);
+    });
+    await act(async () => {});
+
+    expect(screen.getByTestId('admin-active-stores-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('store-usage-chart')).toHaveTextContent('store-usage-chart(7)');
+    expect(screen.queryByTestId('site-funnel-landing')).not.toBeInTheDocument();
+    expect(screen.queryByText(esMessages['ADMIN_DASHBOARD.ERROR'])).not.toBeInTheDocument();
+  });
 });
