@@ -42,15 +42,7 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 
 **Closed in the follow-up commit (backend, reviewed):** the DST proof no longer depends on host tzdata — the boundary math moved to `LocalDayBoundary.StartUtc(DateOnly, TimeZoneInfo)` and is pinned at HELPER level with a `CreateCustomTimeZone` rule whose DST starts at midnight (23-hour day) and no IANA id, so the same input gives the same result everywhere. That replaces the host-dependent IANA handler test, which was deleted: it pinned the same rule end to end through `Handle`, and that route is no longer covered. The bucketing test now supplies `Etc/GMT+5` and asserts a shift the UTC fallback cannot produce, so "the zone is honored" is actually proved at handler level; that test still needs the host's tzdata/ICU to RESOLVE the id, a dependency kept on purpose because it is the only handler-level proof of that property — the boundary math is where the host independence lives.
 
-**Still open (frontend, T4b):**
-
-10. `R2-CATCH-SILENT`: the funnel `catch {}` and the `succeeded:false` path discard every failure with no stated intent.
-11. `R2-FUNNEL-URL-DUP`: the service test rebuilds the URL instead of asserting a fixed contract.
-12. `R2-MOCK-SHAPE`: an untyped `vi.mock` stub returns a shape the service cannot produce.
-13. `R3-CLOCK-FLAKE`: the URL test recomputes `today` from the real clock after the call.
-14. `R3-SHAPE-GUARD`: the render reduces `funnel[metric.series]` without checking the series exists, so a partial payload blanks the dashboard.
-15. `R3-UTC-HOST-TEST`: the local-vs-UTC helper throws on a UTC host.
-16. `R3-RACE` is already fixed in `79cde2db` (kept here only for traceability).
+**Still open (frontend, T4b) — CLOSED in `82707d22`:** items 10-15. The funnel failure is now explicit (comment states why it degrades silently, and `succeeded === false` is handled in its own branch), the service tests assert a fixed URL contract with an injected `today` instead of rebuilding the service's construction, the dashboard mock carries the full response envelope, the local-day assertion is host-independent, and the render treats a partial payload as unusable so a missing series cannot blank the dashboard (pinned by a test that failed against the unguarded render). Item 16 (the race) was already closed in `79cde2db`.
 
 **Accepted, needs an owner decision (not a mechanical fix):**
 
