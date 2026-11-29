@@ -33,7 +33,7 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 | --- | --- | --- | --- | --- |
 | T1 — Backend write path: new kinds, catalog paths, event factories, `IHttpContextService.UserAgent`, `ISiteEventRecorder` + implementation, hooks in Login/Register, unit tests | S3, S7 | delegated (writer) | done | `fbbf507b`, fix `d5246433` |
 | T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | in progress | — |
-| T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | in progress | — |
+| T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | done | `13b9ff48`, correction `79cde2db` |
 | T4 — Hardening from the reviews (all findings NOT fixed yet), delivered LAST | S2, S4, S6 | delegated (writer) | pending | — |
 
 ### T4 backlog (review findings still open, to be closed at the end)
