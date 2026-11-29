@@ -33,7 +33,22 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 | --- | --- | --- | --- | --- |
 | T1 — Backend write path: new kinds, catalog paths, event factories, `IHttpContextService.UserAgent`, `ISiteEventRecorder` + implementation, hooks in Login/Register, unit tests | S3, S7 | delegated (writer) | done | `fbbf507b`, fix `d5246433` |
 | T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | in progress | — |
-| T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | pending | — |
+| T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | in progress | — |
+| T4 — Hardening from the reviews (all findings NOT fixed yet), delivered LAST | S2, S4, S6 | delegated (writer) | pending | — |
+
+### T4 backlog (review findings still open, to be closed at the end)
+
+1. `GetSiteFunnelQuery` does not re-validate `Days` in the handler: a caller that bypasses the FluentValidation pipeline allocates arrays of an arbitrary size and reads an unbounded window. Mirror the SuperAdmin guard decision.
+2. `SiteEventRepository.GetEventsInRangeAsync` materializes full entities for up to 30 days: project only `OccurredAt`, `Kind`, `Path`, `VisitorHash`, and consider an explicit cap.
+3. The read path has no observability (no log of window, row count or elapsed time), so a slow or memory-pressured funnel request is invisible.
+4. `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract.
+5. The recorder's cancellation catch demotes every `OperationCanceledException` to Information, hiding a server-side timeout: narrow it with `when (cancellationToken.IsCancellationRequested)`.
+6. No test pins the `RegisterCommand` telemetry ordering or its failure paths (notification/service throws, later commit retrying a failed insert).
+7. The handler's own defensive zone rejection (unresolvable id reaching `Handle`) has no direct test.
+8. Timezone tests depend on the host tzdata/ICU: pin that dependency or make the assertions independent of it.
+9. Neither the EF range predicate nor the controller route/permission wiring is exercised by any test; add integration-level coverage that does not modify existing E2E files.
+
+
 
 D7. Per-day magnitude: the three page metrics count DISTINCT `VisitorHash` (S2); `Registration` and `LoginSuccess` count EVENTS in the bucket. Two registrations or two logins by the same person on the same day are two actions, not one.
 

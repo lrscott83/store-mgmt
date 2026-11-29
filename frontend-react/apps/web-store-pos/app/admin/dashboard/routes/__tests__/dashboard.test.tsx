@@ -18,6 +18,12 @@ vi.mock('~/admin/dashboard/lib/services/usage-http-service', () => ({
   },
 }));
 
+vi.mock('~/admin/dashboard/lib/services/site-funnel-http-service', () => ({
+  siteFunnelHttpService: {
+    getFunnel: vi.fn().mockResolvedValue({ succeeded: false }),
+  },
+}));
+
 // ─── StoreUsageChart mock (same pattern as statistics-routes.test.tsx: mocks the
 // lazy chart wrapper to keep recharts out of JSDOM; asserts the data contract,
 // including the owner names the dashboard aligns per day) ──

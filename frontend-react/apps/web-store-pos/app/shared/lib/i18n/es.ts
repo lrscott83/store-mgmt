@@ -2047,6 +2047,12 @@ const messages: Record<string, string> = {
   'ADMIN_DASHBOARD.AVERAGE': 'Promedio',
   'ADMIN_DASHBOARD.ERROR': 'Ocurrió un error. Intentá de nuevo.',
   'ADMIN_DASHBOARD.NO_OWNERS': 'Sin tiendas activas',
+  'ADMIN_DASHBOARD.FUNNEL_TITLE': 'Embudo del sitio',
+  'ADMIN_DASHBOARD.FUNNEL_LANDING': 'Visitantes del landing',
+  'ADMIN_DASHBOARD.FUNNEL_REGISTER_PAGE': 'Visitantes del registro',
+  'ADMIN_DASHBOARD.FUNNEL_LOGIN_PAGE': 'Visitantes del login',
+  'ADMIN_DASHBOARD.FUNNEL_REGISTRATIONS': 'Registros completados',
+  'ADMIN_DASHBOARD.FUNNEL_AUTHENTICATIONS': 'Autenticaciones exitosas',
 
   // Admin — Catalog stats (SuperAdmin only). Visitas anónimas del catálogo público.
   'ADMIN_CATALOG_STATS.HEADER': 'Estadísticas del catálogo',

@@ -2,10 +2,45 @@ import { useState, useEffect, useCallback } from 'react';
 import { useIntl } from 'react-intl';
 import { superAdminLoader } from '~/auth/routes/loaders';
 import { usageHttpService } from '~/admin/dashboard/lib/services/usage-http-service';
+import {
+  siteFunnelHttpService,
+  type SiteFunnel,
+} from '~/admin/dashboard/lib/services/site-funnel-http-service';
 import { StoreUsageChart } from '~/admin/dashboard/components/store-usage-chart';
+import { Card } from '~/shared/components/ui/card';
 import { httpErrorKey } from '~/shared/lib/http/http-error';
 
 export const clientLoader = superAdminLoader;
+
+interface FunnelMetric {
+  id: string;
+  labelId: string;
+  series: keyof SiteFunnel;
+}
+
+const FUNNEL_METRICS: readonly FunnelMetric[] = [
+  { id: 'landing', labelId: 'ADMIN_DASHBOARD.FUNNEL_LANDING', series: 'landingVisitors' },
+  {
+    id: 'register-page',
+    labelId: 'ADMIN_DASHBOARD.FUNNEL_REGISTER_PAGE',
+    series: 'registerPageVisitors',
+  },
+  { id: 'login-page', labelId: 'ADMIN_DASHBOARD.FUNNEL_LOGIN_PAGE', series: 'loginPageVisitors' },
+  {
+    id: 'registrations',
+    labelId: 'ADMIN_DASHBOARD.FUNNEL_REGISTRATIONS',
+    series: 'completedRegistrations',
+  },
+  {
+    id: 'authentications',
+    labelId: 'ADMIN_DASHBOARD.FUNNEL_AUTHENTICATIONS',
+    series: 'successfulAuthentications',
+  },
+];
+
+function sumSeries(series: readonly number[]): number {
+  return series.reduce((total, value) => total + value, 0);
+}
 
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
@@ -40,6 +75,7 @@ export function AdminDashboardPage() {
   const [data, setData] = useState<number[]>([]);
   const [ownerNamesPerDay, setOwnerNamesPerDay] = useState<string[][]>([]);
   const [activeStoreCount, setActiveStoreCount] = useState(0);
+  const [funnel, setFunnel] = useState<SiteFunnel | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const loadData = useCallback(
@@ -48,6 +84,7 @@ export function AdminDashboardPage() {
       setData([]);
       setOwnerNamesPerDay([]);
       setActiveStoreCount(0);
+      setFunnel(undefined);
       setError(undefined);
       try {
         const res =
@@ -61,6 +98,14 @@ export function AdminDashboardPage() {
         }
       } catch (error) {
         setError(formatMessage({ id: httpErrorKey(error, 'ADMIN_DASHBOARD.ERROR') }));
+      }
+      try {
+        const res = await siteFunnelHttpService.getFunnel(view === '7days' ? 7 : 30);
+        if (res.succeeded && res.data) {
+          setFunnel(res.data);
+        }
+      } catch {
+        setFunnel(undefined);
       }
     },
     [formatMessage],
@@ -140,6 +185,27 @@ export function AdminDashboardPage() {
             <p className="mt-4 text-xs text-gray-500">
               {`${formatMessage({ id: 'ADMIN_DASHBOARD.TOTAL' })}: ${total} | ${formatMessage({ id: 'ADMIN_DASHBOARD.AVERAGE' })}: ${promedio.toFixed(2)}`}
             </p>
+            {funnel && (
+              <div className="mt-4">
+                <Card padding="tight" title={formatMessage({ id: 'ADMIN_DASHBOARD.FUNNEL_TITLE' })}>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                    {FUNNEL_METRICS.map((metric) => (
+                      <div key={metric.id} className="rounded-md bg-surface-hover px-3 py-2">
+                        <div className="text-xs text-text-muted">
+                          {formatMessage({ id: metric.labelId })}
+                        </div>
+                        <div
+                          className="text-xl font-semibold"
+                          data-testid={`site-funnel-${metric.id}`}
+                        >
+                          {sumSeries(funnel[metric.series])}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              </div>
+            )}
             {/* Gráfica días (X) vs cantidad de usos (Y) — lazy wrapper sobre
                 statistics/components/chart-core (único archivo con recharts) +
                 fallback de carga + estado vacío. Al hacer click en una barra se
