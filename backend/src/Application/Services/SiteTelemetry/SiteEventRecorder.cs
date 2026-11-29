@@ -73,6 +73,14 @@ public class SiteEventRecorder : ISiteEventRecorder
                 "Site telemetry event recorded: Kind={Kind} Path={Path} DeviceType={DeviceType}.",
                 siteEvent.Kind, siteEvent.Path, siteEvent.DeviceType);
         }
+        catch (OperationCanceledException)
+        {
+            // The client went away after the action was committed. Not an outage: keep it out of
+            // the error channel so a benign cancellation never looks like a telemetry-store failure.
+            _logger.LogInformation(
+                "Site telemetry event {Kind} skipped: the request was cancelled after the action was committed.",
+                kind);
+        }
         catch (Exception ex)
         {
             _logger.LogError(

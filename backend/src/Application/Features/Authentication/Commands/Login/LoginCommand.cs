@@ -81,9 +81,10 @@ namespace Application.Features.Authentication.Commands.Login
                 _refreshTokenRepository.Add(refreshToken);
                 await _applicationUnitOfWork.SaveChangesAsync(cancellationToken);
 
-                // site-funnel-metrics: the authentication is real from here on. The recorder opens
-                // its OWN unit of work and swallows its failures (D2), so telemetry can never turn
-                // a good login into a 500. No bot filter: an actual session is not page-view traffic.
+                // site-funnel-metrics: the authentication is real from here on. The recorder shares
+                // this request's scoped unit of work but swallows its failures (D2) and nothing else
+                // writes after it on this path, so telemetry can never turn a good login into a 500.
+                // No bot filter: an actual session is not page-view traffic.
                 await _siteEventRecorder.RecordLoginSuccessAsync(cancellationToken);
 
                 var (wrappedDek, wrapSalt, wrapIv, storeDekWraps) = await TryBuildLoginDekWrapsAsync(authResult.Data, cancellationToken);

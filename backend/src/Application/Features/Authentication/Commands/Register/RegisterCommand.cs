@@ -93,12 +93,6 @@ namespace Application.Features.Authentication.Commands.Register
                     new Error("Register.FailedToSave", "Registration failed: changes could not be saved to database."),
                     (int)HttpStatusCode.InternalServerError);
 
-            // site-funnel-metrics: the owner+store are committed from here on. The recorder opens its
-            // OWN unit of work AFTER this handler's single save, so it can never consume the staged
-            // changes and make the save above look empty. It swallows its own failures (D2), so
-            // telemetry never turns a good registration into a 500. No bot filter (D1).
-            await _siteEventRecorder.RecordRegistrationAsync(cancellationToken);
-
             // Only now, AFTER the single commit above. MessageRepository commits internally, so
             // greeting before this save would flush its own call first, leave nothing staged here,
             // and make this SaveChangesAsync return 0 — failing EVERY registration with
@@ -111,6 +105,13 @@ namespace Application.Features.Authentication.Commands.Register
             // failing EVERY registration with Register.FailedToSave. The service never throws, so
             // the response below is unaffected.
             await NotifyOwnerRegistrationAsync(owner, request.CellPhone, request.StoreName, cancellationToken);
+
+            // site-funnel-metrics: LAST write of the request, on purpose. The owner+store were
+            // committed above and both side effects commit on this same scoped unit of work, so
+            // recording the event any earlier would let a later commit RETRY a failed telemetry
+            // insert outside this recorder's catch and turn a good registration into a 500 (D2).
+            // Here nothing else writes afterwards. No bot filter (D1).
+            await _siteEventRecorder.RecordRegistrationAsync(cancellationToken);
 
             string token = _jwtProvider.GenerateToken(owner.User.Id, request.Login);
             var expiresAt = DateTime.UtcNow.AddDays(_authTokenConfig.TokenLifetimeDays);

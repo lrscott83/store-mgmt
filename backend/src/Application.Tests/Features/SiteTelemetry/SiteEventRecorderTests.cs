@@ -127,7 +127,7 @@ public class SiteEventRecorderTests
     }
 
     /// <summary>
-    /// D2: telemetry is best effort. It commits its own unit of work, exactly once.
+    /// D2: telemetry is best effort. It saves once, on the request's scoped unit of work.
     /// </summary>
     [Fact]
     public async Task RecordRegistrationAsync_CommitsItsOwnUnitOfWork()
@@ -137,6 +137,44 @@ public class SiteEventRecorderTests
         await Recorder().RecordRegistrationAsync(CancellationToken.None);
 
         _unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A request with no User-Agent header (and no client IP) must still produce the event: the
+    /// recorder is the only writer of these kinds, so a silently skipped event is unrecoverable.
+    /// </summary>
+    [Fact]
+    public async Task RecordLoginSuccessAsync_WithNoUserAgentAndNoIp_StillPersists()
+    {
+        _httpContextService.SetupGet(x => x.UserAgent).Returns(string.Empty);
+        _httpContextService.SetupGet(x => x.IPAddress).Returns(string.Empty);
+        List<SiteEvent> persisted = CapturePersisted();
+
+        await Recorder().RecordLoginSuccessAsync(CancellationToken.None);
+
+        persisted.Should().ContainSingle();
+        persisted[0].Kind.Should().Be(SiteEventKind.LoginSuccess);
+        persisted[0].VisitorHash.Should().HaveLength(SiteEvent.HashMaxLength);
+        persisted[0].SessionHash.Should().HaveLength(SiteEvent.HashMaxLength);
+    }
+
+    /// <summary>
+    /// A client that disconnects after the action was committed is a benign cancellation, not an
+    /// outage: it must not surface as an error and must never propagate.
+    /// </summary>
+    [Fact]
+    public async Task RecordLoginSuccessAsync_WhenTheRequestIsCancelled_DoesNotPropagate()
+    {
+        CapturePersisted();
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        _unitOfWork
+            .Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        Func<Task> act = () => Recorder().RecordLoginSuccessAsync(cts.Token);
+
+        await act.Should().NotThrowAsync();
     }
 
     [Fact]
