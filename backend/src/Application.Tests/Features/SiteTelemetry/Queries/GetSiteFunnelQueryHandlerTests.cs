@@ -284,10 +284,11 @@ public class GetSiteFunnelQueryHandlerTests
     /// was ignored": on UTC both events below fall in the same bucket, so a handler that silently
     /// discarded the zone could not produce this split.
     ///
-    /// `Etc/GMT+5` is UTC-5 (the POSIX sign inversion), a fixed-offset id every tzdata/ICU build
-    /// provides. Fixed offset on purpose: no DST rule is involved here, so the assertion does not
-    /// depend on the host's transition data. The DST rule has its own host-independent proof in
-    /// `LocalDayBoundaryTests`.
+    /// HOST DEPENDENCY, kept on purpose: `Etc/GMT+5` is a fixed-offset id in tzdata, so resolving it
+    /// still needs the host's tzdata/ICU (on Windows, ICU-backed IANA ids). Only the boundary MATH is
+    /// host-independent, and that is pinned in `LocalDayBoundaryTests`. Here the tzdata dependency is
+    /// deliberate, because this is the ONLY handler-level proof that a supplied zone is honored:
+    /// dropping the id would drop the proof along with it.
     /// </summary>
     [Fact]
     public async Task Handle_WithANonUtcFixedOffsetTimeZone_ShiftsTheBoundaryOffUtcMidnight()

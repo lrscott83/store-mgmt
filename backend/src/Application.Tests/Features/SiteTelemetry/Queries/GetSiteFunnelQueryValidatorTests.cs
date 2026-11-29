@@ -90,7 +90,6 @@ public class GetSiteFunnelQueryValidatorTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData("UTC")]
     [InlineData("Europe/Madrid")]
     [InlineData("UTC")]
     public void Validate_WithAMissingOrResolvableTimeZone_IsValid(string? timeZone)

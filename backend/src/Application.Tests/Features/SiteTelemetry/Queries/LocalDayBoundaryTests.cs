@@ -11,13 +11,20 @@ namespace Application.Tests.Features.SiteTelemetry.Queries;
 /// The interesting case is a DST rule whose start is AT MIDNIGHT (like `America/Havana`): `00:00`
 /// local of the transition day does not exist, so a strict `ConvertTimeToUtc` would throw. Building
 /// the zone with <see cref="TimeZoneInfo.CreateCustomTimeZone"/> and a fixed-date adjustment rule
-/// makes the proof deterministic: no tzdata, no ICU, no IANA id, no host dependency. That is the
-/// reason the host-dependent IANA version of this test was removed instead of kept.
+/// makes THIS proof deterministic: no tzdata, no ICU, no IANA id, no host dependency.
+///
+/// Scope, stated plainly because it was claimed wrongly before: these tests pin the boundary MATH,
+/// at HELPER level only. They are NOT a like-for-like replacement for the deleted
+/// `Handle_WithHavanaTimeZone_HandlesTheDstStartDay`, which drove the same rule through
+/// `GetSiteFunnelQueryHandler.Handle` end to end. That end-to-end route is no longer covered: the
+/// handler takes a zone id, so exercising a custom zone through `Handle` would need an IANA id and
+/// therefore the host's tzdata — the exact dependency these tests exist to avoid.
 ///
 /// Contract pinned here:
 ///   1. The result is the local midnight minus that day's UTC offset, with <c>DateTimeKind.Utc</c>.
 ///   2. An invalid local time (midnight skipped by the DST jump) does NOT throw.
 ///   3. The transition day is 23 hours long, because each boundary is the NEXT day's own start.
+///   4. An ambiguous local time (midnight repeated at the DST end) resolves with the STANDARD offset.
 /// </summary>
 public class LocalDayBoundaryTests
 {
@@ -84,6 +91,48 @@ public class LocalDayBoundaryTests
         DateTime start = LocalDayBoundary.StartUtc(new DateOnly(2026, 6, 15), MidnightDstZone());
 
         start.Should().Be(new DateTime(2026, 6, 15, 4, 0, 0, DateTimeKind.Utc));
+    }
+
+    /// <summary>
+    /// UTC-05:00 standard, UTC-04:00 daylight, DST ENDING at 01:00 local on Nov 1: the clocks go back
+    /// from 01:00 to 00:00, so 00:00-01:00 local happens TWICE that day and 00:00 itself is ambiguous.
+    /// Built the same way as <see cref="MidnightDstZone"/> — code only, no tzdata, no IANA id. The DST
+    /// start is at 02:00 on purpose so it cannot interfere with the ambiguity of Nov 1.
+    /// </summary>
+    private static TimeZoneInfo AmbiguousMidnightZone()
+    {
+        TimeZoneInfo.AdjustmentRule rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            dateStart: new DateTime(2020, 1, 1),
+            dateEnd: new DateTime(2030, 12, 31),
+            daylightDelta: TimeSpan.FromHours(1),
+            daylightTransitionStart: TimeZoneInfo.TransitionTime.CreateFixedDateRule(
+                new DateTime(1, 1, 1, 2, 0, 0), month: 3, day: 8),
+            daylightTransitionEnd: TimeZoneInfo.TransitionTime.CreateFixedDateRule(
+                new DateTime(1, 1, 1, 1, 0, 0), month: 11, day: 1));
+
+        return TimeZoneInfo.CreateCustomTimeZone(
+            "Test/AmbiguousMidnight",
+            TimeSpan.FromHours(-5),
+            "Test (UTC-05:00) with DST ending at 01:00",
+            "Test Ambiguous Standard Time",
+            "Test Ambiguous Daylight Time",
+            new[] { rule });
+    }
+
+    /// <summary>
+    /// The AMBIGUOUS branch, which the midnight-start rule never exercises: at the DST END 00:00 local
+    /// exists twice, once on daylight time (UTC-04:00) and once on standard time (UTC-05:00). The
+    /// documented behavior is the one the helper relies on — <see cref="TimeZoneInfo.GetUtcOffset(DateTime)"/>
+    /// returns the STANDARD offset for an ambiguous time — so local midnight maps to 05:00Z, not 04:00Z.
+    /// </summary>
+    [Fact]
+    public void StartUtc_OnTheDstEndDay_ResolvesTheAmbiguousMidnightWithTheStandardOffset()
+    {
+        DateTime start = LocalDayBoundary.StartUtc(new DateOnly(2026, 11, 1), AmbiguousMidnightZone());
+
+        start.Should().Be(new DateTime(2026, 11, 1, 5, 0, 0, DateTimeKind.Utc),
+            "00:00 local is ambiguous that day and the standard offset (UTC-05:00) wins, not the daylight one");
+        start.Kind.Should().Be(DateTimeKind.Utc);
     }
 
     /// <summary>
