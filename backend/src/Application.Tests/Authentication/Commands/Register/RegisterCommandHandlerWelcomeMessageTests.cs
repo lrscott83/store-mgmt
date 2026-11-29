@@ -135,7 +135,8 @@ public class RegisterCommandHandlerWelcomeMessageTests : RegisterCommandHandlerT
             MockJwtProvider.Object,
             MockAuthTokenConfig.Object,
             realService,
-            MockOwnerRegistrationNotificationService.Object);
+            MockOwnerRegistrationNotificationService.Object,
+            MockSiteEventRecorder.Object);
 
         var result = await handler.Handle(CreateValidCommand(), CancellationToken.None);
 

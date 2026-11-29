@@ -85,5 +85,23 @@ namespace Domain.Entities.SiteTelemetry
             CatalogDeviceType deviceType)
             => new(Guid.NewGuid(), occurredAt, SiteEventKind.ManualView, path, statusCode, visitorHash,
                 sessionHash, source, referrerHost, null, null, null, deviceType);
+
+        /// <summary>
+        /// Registro COMPLETADO, contado en el servidor después del commit del alta. No lleva
+        /// `StatusCode` (ninguna respuesta HTTP lo originó) ni UTM (la acción no las aporta).
+        /// </summary>
+        public static SiteEvent CreateRegistration(DateTime occurredAt, string path, string visitorHash,
+            string sessionHash, CatalogSource source, string? referrerHost, CatalogDeviceType deviceType)
+            => new(Guid.NewGuid(), occurredAt, SiteEventKind.Registration, path, null, visitorHash,
+                sessionHash, source, referrerHost, null, null, null, deviceType);
+
+        /// <summary>
+        /// Autenticación EXITOSA, contada en el servidor después del commit del login. No lleva
+        /// `StatusCode` ni UTM, por la misma razón que <see cref="CreateRegistration"/>.
+        /// </summary>
+        public static SiteEvent CreateLoginSuccess(DateTime occurredAt, string path, string visitorHash,
+            string sessionHash, CatalogSource source, string? referrerHost, CatalogDeviceType deviceType)
+            => new(Guid.NewGuid(), occurredAt, SiteEventKind.LoginSuccess, path, null, visitorHash,
+                sessionHash, source, referrerHost, null, null, null, deviceType);
     }
 }

@@ -10,6 +10,7 @@ using Application.Services.Billing;
 using Application.Services.Features;
 using Application.Services.Owners;
 using Application.Services.Roles;
+using Application.Services.SiteTelemetry;
 using Application.Services.Stores;
 using Application.Features.WebCatalog.Public;
 using Domain.Entities.Stores;
@@ -75,6 +76,13 @@ namespace Application
             // ApplicationDbContext through INotificationRepository. Callers MUST invoke it AFTER
             // their single SaveChanges — see IOwnerRegistrationNotificationService.
             services.AddScoped<IOwnerRegistrationNotificationService, OwnerRegistrationNotificationService>();
+
+            // site-funnel-metrics: the two events only the server can know — a completed
+            // registration and a successful authentication. Scoped, because it borrows the
+            // request's ApplicationDbContext through ISiteEventRepository, and it commits its own
+            // unit of work. Callers MUST invoke it AFTER their own single SaveChanges — see
+            // ISiteEventRecorder.
+            services.AddScoped<ISiteEventRecorder, SiteEventRecorder>();
 
             // Authentication: bind settings from config
             services.Configure<AuthenticationSettings>(

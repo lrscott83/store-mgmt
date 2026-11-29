@@ -11,5 +11,11 @@ namespace Domain.Common.Enums
 
         /// <summary>Apertura del manual de usuario (HTML) o descarga de su PDF.</summary>
         ManualView = 2,
+
+        /// <summary>Registro COMPLETADO en el sitio público (alta de dueño + tienda).</summary>
+        Registration = 3,
+
+        /// <summary>Autenticación EXITOSA en el sitio público (login del panel).</summary>
+        LoginSuccess = 4,
     }
 }

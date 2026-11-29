@@ -5,6 +5,7 @@ using Application.Exceptions;
 using Application.ResponseModels;
 using Application.Services.Messages;
 using Application.Services.Notifications;
+using Application.Services.SiteTelemetry;
 using Application.UnitOfWorks;
 using Domain.Common.Results;
 using Domain.Entities.Owners;
@@ -40,6 +41,7 @@ namespace Application.Features.Authentication.Commands.Register
         private readonly IAuthTokenConfig _authTokenConfig;
         private readonly IOwnerWelcomeMessageService _ownerWelcomeMessageService;
         private readonly IOwnerRegistrationNotificationService _ownerRegistrationNotificationService;
+        private readonly ISiteEventRecorder _siteEventRecorder;
 
         public RegisterCommandHandler(
             IApplicationUnitOfWork applicationUnitOfWork,
@@ -47,7 +49,8 @@ namespace Application.Features.Authentication.Commands.Register
             IJwtProvider jwtProvider,
             IAuthTokenConfig authTokenConfig,
             IOwnerWelcomeMessageService ownerWelcomeMessageService,
-            IOwnerRegistrationNotificationService ownerRegistrationNotificationService)
+            IOwnerRegistrationNotificationService ownerRegistrationNotificationService,
+            ISiteEventRecorder siteEventRecorder)
         {
             _applicationUnitOfWork = applicationUnitOfWork;
             _registerService = registerService;
@@ -55,6 +58,7 @@ namespace Application.Features.Authentication.Commands.Register
             _authTokenConfig = authTokenConfig;
             _ownerWelcomeMessageService = ownerWelcomeMessageService;
             _ownerRegistrationNotificationService = ownerRegistrationNotificationService;
+            _siteEventRecorder = siteEventRecorder;
         }
 
         public async Task<ResponseResult<AuthDto>> Handle(RegisterCommand request, CancellationToken cancellationToken)
@@ -88,6 +92,12 @@ namespace Application.Features.Authentication.Commands.Register
                 return ResponseResult.Failure<AuthDto>(
                     new Error("Register.FailedToSave", "Registration failed: changes could not be saved to database."),
                     (int)HttpStatusCode.InternalServerError);
+
+            // site-funnel-metrics: the owner+store are committed from here on. The recorder opens its
+            // OWN unit of work AFTER this handler's single save, so it can never consume the staged
+            // changes and make the save above look empty. It swallows its own failures (D2), so
+            // telemetry never turns a good registration into a 500. No bot filter (D1).
+            await _siteEventRecorder.RecordRegistrationAsync(cancellationToken);
 
             // Only now, AFTER the single commit above. MessageRepository commits internally, so
             // greeting before this save would flush its own call first, leave nothing staged here,

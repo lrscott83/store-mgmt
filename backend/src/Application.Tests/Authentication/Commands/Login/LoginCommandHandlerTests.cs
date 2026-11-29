@@ -2,6 +2,7 @@ using Application.Abstractions.Authentication;
 using Application.Dtos.Authentication;
 using Application.Features.Authentication.Commands.Login;
 using Application.ResponseModels;
+using Application.Services.SiteTelemetry;
 using Application.UnitOfWorks;
 using Domain.Common.Results;
 using Domain.Entities.Authentication;
@@ -33,6 +34,7 @@ public class LoginCommandHandlerTests
     private readonly Mock<IStoreDataKeyProvider> _mockDataKeyProvider;
     private readonly Mock<IStoreKeyWrapService> _mockKeyWrapService;
     private readonly Mock<IStoreRepository> _mockStoreRepository;
+    private readonly Mock<ISiteEventRecorder> _mockSiteEventRecorder;
     private readonly LoginCommandHandler _handler;
 
     public LoginCommandHandlerTests()
@@ -48,6 +50,7 @@ public class LoginCommandHandlerTests
         _mockDataKeyProvider = new Mock<IStoreDataKeyProvider>();
         _mockKeyWrapService = new Mock<IStoreKeyWrapService>();
         _mockStoreRepository = new Mock<IStoreRepository>();
+        _mockSiteEventRecorder = new Mock<ISiteEventRecorder>();
 
         _mockAuthTokenConfig.Setup(x => x.TokenLifetimeDays).Returns(35);
 
@@ -73,7 +76,8 @@ public class LoginCommandHandlerTests
             _mockPreHashProtector.Object,
             _mockDataKeyProvider.Object,
             _mockKeyWrapService.Object,
-            _mockStoreRepository.Object);
+            _mockStoreRepository.Object,
+            _mockSiteEventRecorder.Object);
     }
 
     #region Invalid Credentials Tests

@@ -43,6 +43,18 @@ namespace WebApiTest.Services
         public string GfSessionId => GetHeaderValue(GfSessionIdHeaderKey);
         public string IPAddress => GenerateIPAddress();
 
+        public string UserAgent
+        {
+            get
+            {
+                var httpContext = _httpContextAccessor.HttpContext;
+                if (httpContext is null)
+                    return string.Empty;
+
+                return httpContext.Request.Headers["User-Agent"].ToString();
+            }
+        }
+
         public bool IsSuperAdmin => GetClaimValue(StringValueUtils.SuperAdminClaim) == "true";
         public bool IsOwnerAdmin => GetClaimValue(StringValueUtils.AdminClaim) == "true";
         public string TenantId => GetClaimValue(StringValueUtils.OwnerIdClaim);

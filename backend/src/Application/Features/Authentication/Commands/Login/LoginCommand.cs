@@ -2,6 +2,7 @@ using Application.Abstractions.Authentication;
 using Application.Abstractions.Messaging;
 using Application.Dtos.Authentication;
 using Application.ResponseModels;
+using Application.Services.SiteTelemetry;
 using Application.UnitOfWorks;
 using Domain.Common.Results;
 using Domain.Entities.Authentication;
@@ -28,6 +29,7 @@ namespace Application.Features.Authentication.Commands.Login
         private readonly IStoreDataKeyProvider _storeDataKeyProvider;
         private readonly IStoreKeyWrapService _storeKeyWrapService;
         private readonly IStoreRepository _storeRepository;
+        private readonly ISiteEventRecorder _siteEventRecorder;
 
         public LoginCommandHandler(
             IAuthenticationService authenticationService,
@@ -41,7 +43,8 @@ namespace Application.Features.Authentication.Commands.Login
             IOfflinePreHashProtector preHashProtector,
             IStoreDataKeyProvider storeDataKeyProvider,
             IStoreKeyWrapService storeKeyWrapService,
-            IStoreRepository storeRepository)
+            IStoreRepository storeRepository,
+            ISiteEventRecorder siteEventRecorder)
         {
             _authenticationService = authenticationService;
             _jwtProvider = jwtProvider;
@@ -55,6 +58,7 @@ namespace Application.Features.Authentication.Commands.Login
             _storeDataKeyProvider = storeDataKeyProvider;
             _storeKeyWrapService = storeKeyWrapService;
             _storeRepository = storeRepository;
+            _siteEventRecorder = siteEventRecorder;
         }
 
         public async Task<ResponseResult<AuthDto>> Handle(LoginCommand request, CancellationToken cancellationToken)
@@ -76,6 +80,11 @@ namespace Application.Features.Authentication.Commands.Login
                 var refreshToken = new RefreshToken(authResult.Data, rawRefreshToken, refreshExpiry);
                 _refreshTokenRepository.Add(refreshToken);
                 await _applicationUnitOfWork.SaveChangesAsync(cancellationToken);
+
+                // site-funnel-metrics: the authentication is real from here on. The recorder opens
+                // its OWN unit of work and swallows its failures (D2), so telemetry can never turn
+                // a good login into a 500. No bot filter: an actual session is not page-view traffic.
+                await _siteEventRecorder.RecordLoginSuccessAsync(cancellationToken);
 
                 var (wrappedDek, wrapSalt, wrapIv, storeDekWraps) = await TryBuildLoginDekWrapsAsync(authResult.Data, cancellationToken);
 

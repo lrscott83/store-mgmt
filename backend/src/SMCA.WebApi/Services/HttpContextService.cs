@@ -42,6 +42,10 @@ namespace SMCA.WebApi.Services
         public string GfSessionId => GetHeaderValue(GfSessionIdHeaderKey);
         public string IPAddress => GenerateIPAddress();
 
+        /// <summary>User-Agent del request tal cual viene; vacío si no hay request o no lo trae.</summary>
+        public string UserAgent =>
+            _httpContextAccessor.HttpContext?.Request?.Headers["User-Agent"].ToString() ?? string.Empty;
+
         public bool IsSuperAdmin => GetClaimValue(StringValueUtils.SuperAdminClaim) == "true";
         public bool IsOwnerAdmin => GetClaimValue(StringValueUtils.AdminClaim) == "true";
         public string TenantId => GetClaimValue(StringValueUtils.TenantIdClaim);

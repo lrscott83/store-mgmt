@@ -19,6 +19,18 @@ namespace Application.Features.SiteTelemetry
         /// <summary>Path canónico del PDF del manual. Es una entrada INDEPENDIENTE del HTML.</summary>
         public const string ManualPdfPath = "/api/manual/manual-usuario-pos.pdf";
 
+        /// <summary>
+        /// Path canónico del registro completado. Lo escribe el SERVIDOR (no el beacon del
+        /// cliente): el evento describe que la página de registro produjo un alta de verdad.
+        /// </summary>
+        public const string RegistrationPath = "/register";
+
+        /// <summary>
+        /// Path canónico de la autenticación exitosa. Lo escribe el SERVIDOR (no el beacon del
+        /// cliente): el evento describe que la página de login produjo una sesión de verdad.
+        /// </summary>
+        public const string LoginSuccessPath = "/login";
+
         private static readonly HashSet<string> PagePaths = new(StringComparer.Ordinal)
         {
             "/",
