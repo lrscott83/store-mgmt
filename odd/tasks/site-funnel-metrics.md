@@ -31,9 +31,11 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 — Backend write path: new kinds, catalog paths, event factories, `IHttpContextService.UserAgent`, `ISiteEventRecorder` + implementation, hooks in Login/Register, unit tests | S3, S7 | delegated (writer) | pending | — |
-| T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | pending | — |
+| T1 — Backend write path: new kinds, catalog paths, event factories, `IHttpContextService.UserAgent`, `ISiteEventRecorder` + implementation, hooks in Login/Register, unit tests | S3, S7 | delegated (writer) | done | `fbbf507b`, fix `d5246433` |
+| T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | in progress | — |
 | T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | pending | — |
+
+D7. Per-day magnitude: the three page metrics count DISTINCT `VisitorHash` (S2); `Registration` and `LoginSuccess` count EVENTS in the bucket. Two registrations or two logins by the same person on the same day are two actions, not one.
 
 ### Decisions
 
@@ -58,3 +60,9 @@ L1 (2026-11-29, user request, verbatim):
 L2 (2026-11-29, decisions confirmed by the user): unique daily visitors for the three page metrics; new `SiteEvent` events for registrations and authentications; metrics live inside the existing 7/30 filter; day axis follows the client's timezone.
 
 L3 (2026-11-29, evidence): `SiteEventKind` values are `PageView=1`, `ManualView=2`; `Kind` column is `integer` with no check constraint, so new members need no migration. `SiteEvent` is append-only with no aggregate read today (`ISiteEventRepository.cs:6-15`). `LoginCommandHandler` writes only a `RefreshToken`; no login audit exists anywhere in `backend/src`.
+
+L4 (2026-11-29, T1 done in two commits): `fbbf507b` added the kinds, catalog path constants, entity factories, `IHttpContextService.UserAgent` (default member, so the design-time factory and the E2E stub keep compiling untouched), `ISiteEventRecorder`/`SiteEventRecorder`, the DI registration and the two handler hooks. RED observed 7 failing of 13 in the new suites, GREEN 13/13; full `Application.Tests` 1966/1966; `dotnet build backend/src/SMCA.sln` succeeded. Reviewed (lenses risk, resilience, reliability; approved, lineage `review-59c1b35dfa142c5d`, acknowledged).
+
+L5 (2026-11-29, T1 review findings): the resilience lens found that `RegisterCommand` recorded the event BEFORE the welcome-message and notification services, which commit on the same scoped unit of work — a failed telemetry insert would stay `Added` and be retried by those commits outside the recorder's guard, turning a good registration into a 500. Fixed in `d5246433`: the event is now the last write of the request, the interface remarks state the real shared-scope coupling, a cancelled request logs at Information, and two tests pin the empty-User-Agent path and the cancellation path. Reviewed (lenses reliability, resilience; approved, lineage `review-4e8e5acf33de19c9`, acknowledged).
+
+L6 (2026-11-29, accepted follow-ups from the second review, not blocking): (a) the cancellation catch demotes every `OperationCanceledException` to Information, so a server-side timeout would not reach the error channel — refine to `when (cancellationToken.IsCancellationRequested)` if error-channel fidelity ever matters; (b) `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract — rename on the next touch of that file; (c) the login comment's safety claim was verified against code (`TryBuildLoginDekWrapsAsync` performs reads and DTO building only, no `SaveChangesAsync`), so the claim holds.
