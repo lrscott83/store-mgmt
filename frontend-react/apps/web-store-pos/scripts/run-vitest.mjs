@@ -12,24 +12,53 @@
 // reaches them. Keeping it here and out of the build is deliberate — the Docker
 // image builds on node:22 and must not depend on this flag.
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-const vitestBin = join(appDir, 'node_modules', 'vitest', 'vitest.mjs');
 
-const flag = '--no-experimental-webstorage';
-const nodeOptions = [process.env.NODE_OPTIONS, flag].filter(Boolean).join(' ');
+function resolveVitestBin() {
+  const require = createRequire(join(appDir, 'package.json'));
+  try {
+    return join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
+  } catch {
+    return join(appDir, 'node_modules', 'vitest', 'vitest.mjs');
+  }
+}
 
-const result = spawnSync(
-  process.execPath,
-  [vitestBin, 'run', ...process.argv.slice(2).filter((arg) => arg !== '--')],
-  {
-    cwd: appDir,
-    stdio: 'inherit',
-    env: { ...process.env, NODE_OPTIONS: nodeOptions },
-  },
-);
+const vitestBin = resolveVitestBin();
+if (!existsSync(vitestBin)) {
+  console.error(`[run-vitest] vitest not found at ${vitestBin}. Run pnpm install.`);
+  process.exit(1);
+}
 
-if (result.error) throw result.error;
+// Asked of the running Node, not of its version number: only a Node that exposes
+// a webstorage accessor resolving to `undefined` needs the flag. Older Node has
+// no such global, and passing the option there would make node refuse to start.
+const needsWebstorageFlag =
+  Object.getOwnPropertyDescriptor(globalThis, 'localStorage') !== undefined &&
+  typeof globalThis.localStorage === 'undefined';
+
+const nodeOptions = needsWebstorageFlag
+  ? [process.env.NODE_OPTIONS, '--no-experimental-webstorage'].filter(Boolean).join(' ')
+  : process.env.NODE_OPTIONS;
+
+const forwarded = process.argv.slice(2);
+// pnpm/npm pass the user's arguments after a bare `--`; it is a separator, not a
+// vitest argument, so only a leading one is dropped.
+if (forwarded[0] === '--') forwarded.shift();
+
+const result = spawnSync(process.execPath, [vitestBin, 'run', ...forwarded], {
+  cwd: appDir,
+  stdio: 'inherit',
+  env: nodeOptions === undefined ? process.env : { ...process.env, NODE_OPTIONS: nodeOptions },
+});
+
+if (result.error) {
+  console.error(`[run-vitest] could not start the vitest process: ${result.error.message}`);
+  process.exit(1);
+}
+
 process.exit(result.status ?? 1);
