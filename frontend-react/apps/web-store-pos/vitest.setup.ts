@@ -5,6 +5,9 @@ import {
   isReportingSuppressed,
 } from './app/shared/lib/testing/block-real-http';
 
+// Storage globals come from jsdom via `--no-experimental-webstorage`, set by
+// scripts/run-vitest.mjs. Removing that flag makes ~2.7k tests fail on Node >= 26.
+
 // No unit test may reach the network. See block-real-http.ts for why a silent
 // real request is worse than a failing one: the app catches its own network
 // errors, so an unmocked request does not fail the test that made it — it

@@ -10,7 +10,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "react-router typegen && tsc",
     "clean": "rimraf build .react-router",
-    "test": "vitest run",
+    "test": "node scripts/run-vitest.mjs",
     "verify:hydration": "node scripts/verify-landing-hydration.mjs",
     "check:canonical": "node scripts/check-public-canonical.mjs",
     "generate:legal": "node scripts/generate-legal-content.mjs"
