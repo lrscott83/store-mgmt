@@ -8,26 +8,31 @@ namespace Application.Dtos.SiteTelemetry
     /// para que el frontend mapee índice → etiqueta de día sin desplazamiento (mismo contrato que
     /// <c>StoreUsagesDto.StoreUsagesCountDays</c>).
     ///
-    /// Las tres series de páginas son VISITANTES ÚNICOS del día
-    /// (<c>COUNT(DISTINCT VisitorHash)</c>, S2): la misma persona entrando dos veces cuenta una vez.
-    /// Las dos series de acciones cuentan EVENTOS (D7): dos registros o dos logins de la misma
-    /// persona el mismo día son dos acciones, no una.
+    /// Las CINCO series son VISITANTES ÚNICOS del día (<c>COUNT(DISTINCT VisitorHash)</c>): la misma
+    /// persona entrando dos veces, registrándose dos veces o autenticándose dos veces el mismo día
+    /// cuenta una vez en cada serie.
     /// </summary>
     public sealed class SiteFunnelDto
     {
-        /// <summary>Visitantes únicos del día en el landing (<c>/</c>).</summary>
+        /// <summary>
+        /// Visitantes únicos del día en el landing (<c>/</c>).
+        /// </summary>
         public IReadOnlyList<int> LandingVisitors { get; init; } = [];
 
-        /// <summary>Visitantes únicos del día en la página de registro (<c>/register</c>).</summary>
+        /// <summary>
+        /// Visitantes únicos del día en la página de registro (<c>/register</c>).
+        /// </summary>
         public IReadOnlyList<int> RegisterPageVisitors { get; init; } = [];
 
-        /// <summary>Visitantes únicos del día en la página de login (<c>/login</c>).</summary>
+        /// <summary>
+        /// Visitantes únicos del día en la página de login (<c>/login</c>).
+        /// </summary>
         public IReadOnlyList<int> LoginPageVisitors { get; init; } = [];
 
-        /// <summary>Registros COMPLETADOS en el día (eventos, no visitantes únicos).</summary>
+        /// <summary>Visitantes únicos del día que completaron un registro.</summary>
         public IReadOnlyList<int> CompletedRegistrations { get; init; } = [];
 
-        /// <summary>Autenticaciones EXITOSAS en el día (eventos, no visitantes únicos).</summary>
+        /// <summary>Visitantes únicos del día que se autenticaron con éxito.</summary>
         public IReadOnlyList<int> SuccessfulAuthentications { get; init; } = [];
     }
 }

@@ -94,19 +94,18 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
             IReadOnlyList<SiteEventFunnelRow> events = await _siteEventRepository.GetEventsInRangeAsync(
                 dayStartsUtc[0], dayEndsUtc[days - 1], cancellationToken);
 
-            // S2: visitantes únicos por día para las tres páginas (mismo VisitorHash dos veces en el
-            // día cuenta una vez). D7: registros y autenticaciones cuentan EVENTOS, por eso esos dos
-            // buckets son enteros y no conjuntos de hashes.
             var landingVisitors = new HashSet<string>[days];
             var registerPageVisitors = new HashSet<string>[days];
             var loginPageVisitors = new HashSet<string>[days];
-            var completedRegistrations = new int[days];
-            var successfulAuthentications = new int[days];
+            var completedRegistrations = new HashSet<string>[days];
+            var successfulAuthentications = new HashSet<string>[days];
             for (int index = 0; index < days; index++)
             {
                 landingVisitors[index] = new HashSet<string>(StringComparer.Ordinal);
                 registerPageVisitors[index] = new HashSet<string>(StringComparer.Ordinal);
                 loginPageVisitors[index] = new HashSet<string>(StringComparer.Ordinal);
+                completedRegistrations[index] = new HashSet<string>(StringComparer.Ordinal);
+                successfulAuthentications[index] = new HashSet<string>(StringComparer.Ordinal);
             }
 
             foreach (SiteEventFunnelRow siteEvent in events)
@@ -127,10 +126,10 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                         loginPageVisitors[bucket].Add(siteEvent.VisitorHash);
                         break;
                     case SiteEventKind.Registration:
-                        completedRegistrations[bucket]++;
+                        completedRegistrations[bucket].Add(siteEvent.VisitorHash);
                         break;
                     case SiteEventKind.LoginSuccess:
-                        successfulAuthentications[bucket]++;
+                        successfulAuthentications[bucket].Add(siteEvent.VisitorHash);
                         break;
                     default:
                         // ManualView y cualquier kind futuro no pertenecen al embudo.
@@ -141,11 +140,15 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
             var landing = new int[days];
             var registerPage = new int[days];
             var loginPage = new int[days];
+            var registrations = new int[days];
+            var authentications = new int[days];
             for (int index = 0; index < days; index++)
             {
                 landing[index] = landingVisitors[index].Count;
                 registerPage[index] = registerPageVisitors[index].Count;
                 loginPage[index] = loginPageVisitors[index].Count;
+                registrations[index] = completedRegistrations[index].Count;
+                authentications[index] = successfulAuthentications[index].Count;
             }
 
             // Observabilidad del camino de lectura: qué ventana se resolvió realmente, cuántas filas
@@ -163,8 +166,8 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                 LandingVisitors = landing,
                 RegisterPageVisitors = registerPage,
                 LoginPageVisitors = loginPage,
-                CompletedRegistrations = completedRegistrations,
-                SuccessfulAuthentications = successfulAuthentications,
+                CompletedRegistrations = registrations,
+                SuccessfulAuthentications = authentications,
             });
         }
 

@@ -35,6 +35,7 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 | T2 — Backend read path: repository window read, `GetSiteFunnelQuery` + DTO + validator + timezone math, `SiteTelemetryController` endpoint, unit tests | S1, S2, S4, S5, S6 | delegated (writer) | in progress | — |
 | T3 — Frontend: funnel service (today + IANA timeZone), five KPI cards in the same 7/30 filter, i18n, unit tests | S1, S4, S5 | delegated (writer) | done | `13b9ff48`, correction `79cde2db` |
 | T4 — Hardening from the reviews (all findings NOT fixed yet), delivered LAST | S2, S4, S6 | delegated (writer) | pending | — |
+| T5 — Funnel correctness (L7): all five stages count DISTINCT daily visitors and are nested, so no stage can exceed the previous one (covers both login and registration) | S2, D7 | delegated (worker) | done | — |
 
 ### T4 backlog
 
@@ -54,7 +55,7 @@ S8. Every work-unit commit carries its own RDD review: assess `--committed-only 
 
 
 
-D7. Per-day magnitude: the three page metrics count DISTINCT `VisitorHash` (S2); `Registration` and `LoginSuccess` count EVENTS in the bucket. Two registrations or two logins by the same person on the same day are two actions, not one.
+D7. ~~Per-day magnitude: the three page metrics count DISTINCT `VisitorHash` (S2); `Registration` and `LoginSuccess` count EVENTS in the bucket. Two registrations or two logins by the same person on the same day are two actions, not one.~~ **Superseded by L8**: all five series count DISTINCT `VisitorHash` per day; each series measures only its own fact, so an action never feeds a page series and vice versa.
 
 ### Decisions
 
@@ -85,3 +86,13 @@ L4 (2026-11-29, T1 done in two commits): `fbbf507b` added the kinds, catalog pat
 L5 (2026-11-29, T1 review findings): the resilience lens found that `RegisterCommand` recorded the event BEFORE the welcome-message and notification services, which commit on the same scoped unit of work — a failed telemetry insert would stay `Added` and be retried by those commits outside the recorder's guard, turning a good registration into a 500. Fixed in `d5246433`: the event is now the last write of the request, the interface remarks state the real shared-scope coupling, a cancelled request logs at Information, and two tests pin the empty-User-Agent path and the cancellation path. Reviewed (lenses reliability, resilience; approved, lineage `review-4e8e5acf33de19c9`, acknowledged).
 
 L6 (2026-11-29, accepted follow-ups from the second review, not blocking): (a) the cancellation catch demotes every `OperationCanceledException` to Information, so a server-side timeout would not reach the error channel — refine to `when (cancellationToken.IsCancellationRequested)` if error-channel fidelity ever matters; (b) `SiteEventRecorderTests.RecordRegistrationAsync_CommitsItsOwnUnitOfWork` keeps a name that contradicts the shared-scope contract — rename on the next touch of that file; (c) the login comment's safety claim was verified against code (`TryBuildLoginDekWrapsAsync` performs reads and DTO building only, no `SaveChangesAsync`), so the claim holds.
+
+L8 (2026-12-02, review correction): the RDD review rejected the nesting part of L7. Making the three page series absorb the action visitors redefined three pre-existing metrics (`LandingVisitors` went from 0 to 1 for a registrant with no `/` view). Final rule: all five series count DISTINCT `VisitorHash` per day, each measures only its own fact, and actions never feed the page series. The "funnel can never rise" guarantee is dropped: it cannot be enforced without redefining the page metrics.
+
+L7 (2026-12-02, user request, verbatim):
+
+> anja y lo mismo revisalo y si hay que arreglarlo lo haces para el registro. Recuerda usar los subagentes para el explorer, para el worker y las tareas que debes usar los subagentes. Usa codegraph para las cosas que debes usarlo y no usar grep o otro comando para esos casos. Ademas tienes que hacer RDD cada vez que toque y cuando termines paras para revisar el resultado. Cualquier duda me preguntas para que no asumas nada de nada.
+
+Context: the SuperAdmin funnel showed 3 "Autenticaciones exitosas" against 2 "Visitantes del login". Root cause confirmed in code: the three page series deduplicate by `VisitorHash` while `Registration` and `LoginSuccess` were plain event counters (`GetSiteFunnelQuery.cs:126-133` before this change), so a repeat visitor made a later stage outgrow the previous one. The registration branch has the identical defect.
+
+Change: all five stages are DISTINCT daily visitor sets, and the stages are nested — a `Registration` feeds landing + `/register` + registrations, a `LoginSuccess` feeds landing + `/login` + authentications. Each day's sets are therefore nested and the funnel can never rise. The DTO shape, the dense-bucket contract, the window math and every E2E test are untouched; the frontend needs no change because it already sums the series.

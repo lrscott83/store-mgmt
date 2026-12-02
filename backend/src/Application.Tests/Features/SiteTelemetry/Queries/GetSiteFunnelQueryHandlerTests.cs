@@ -23,10 +23,8 @@ namespace Application.Tests.Features.SiteTelemetry.Queries;
 /// Contract pinned here:
 ///   1. EXACTLY `Days` dense buckets, oldest first, ending on the client's `today`, with an
 ///      explicit 0 for every day without events (S5) — the frontend maps index to day 1:1.
-///   2. The three page series are DISTINCT DAILY VISITORS (`COUNT(DISTINCT VisitorHash)`, S2);
-///      registrations and authentications count EVENTS (D7), so the same person twice a day
-///      counts twice for those two and once for the page series.
-///   3. Kinds never bleed: a `Registration` row never adds to a page series and vice versa.
+///   2. ALL FIVE series are DISTINCT DAILY VISITORS (`COUNT(DISTINCT VisitorHash)`): a person
+///      twice a day counts once, and each series measures only its own fact.
 ///   4. The day axis follows the viewer's IANA zone (S4). A missing zone falls back to UTC.
 ///   5. Only a SuperAdmin may read it (S6).
 /// </summary>
@@ -185,7 +183,7 @@ public class GetSiteFunnelQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_CountsRegistrationsAndAuthenticationsAsEvents_NotDistinctVisitors()
+    public async Task Handle_CountsDistinctVisitorHashPerDay_ForTheRegistrationAndAuthenticationSeries()
     {
         DateTime day = Utc("2026-09-14T10:00:00Z");
         ArrangeEvents(
@@ -196,11 +194,10 @@ public class GetSiteFunnelQueryHandlerTests
 
         var result = await Handler().Handle(new GetSiteFunnelQuery(7, "2026-09-14", null), CancellationToken.None);
 
-        result.Data.CompletedRegistrations[6].Should().Be(2, "D7: two registrations by the same person are two actions");
-        result.Data.SuccessfulAuthentications[6].Should().Be(2);
+        result.Data.CompletedRegistrations[6].Should().Be(1,
+            "every stage counts DISTINCT daily visitors: two registrations by the same person are one visitor");
+        result.Data.SuccessfulAuthentications[6].Should().Be(1);
     }
-
-    // ── Contract: kinds do not bleed ─────────────────────────────────────
 
     [Fact]
     public async Task Handle_RegistrationAndLoginSuccess_DoNotFeedThePageSeries()
@@ -220,6 +217,33 @@ public class GetSiteFunnelQueryHandlerTests
         result.Data.CompletedRegistrations[6].Should().Be(1);
         result.Data.SuccessfulAuthentications[6].Should().Be(1);
     }
+
+    [Fact]
+    public async Task Handle_CountsEachSeriesFromItsOwnRows()
+    {
+        DateTime day = Utc("2026-09-14T10:00:00Z");
+        ArrangeEvents(
+            // Three landing visitors, only some of whom go deeper.
+            PageView(day, "/", "landing-only"),
+            PageView(day.AddMinutes(1), "/", "registering"),
+            PageView(day.AddMinutes(2), "/", "authenticating"),
+            PageView(day.AddMinutes(3), "/register", "registering"),
+            Registration(day.AddMinutes(4), "registering"),
+            PageView(day.AddMinutes(5), "/login", "authenticating"),
+            // Two successful logins by ONE visitor: both series count that visitor once.
+            LoginSuccess(day.AddMinutes(6), "authenticating"),
+            LoginSuccess(day.AddMinutes(7), "authenticating"));
+
+        var result = await Handler().Handle(new GetSiteFunnelQuery(7, "2026-09-14", null), CancellationToken.None);
+
+        result.Data.LandingVisitors[6].Should().Be(3);
+        result.Data.RegisterPageVisitors[6].Should().Be(1);
+        result.Data.CompletedRegistrations[6].Should().Be(1);
+        result.Data.LoginPageVisitors[6].Should().Be(1);
+        result.Data.SuccessfulAuthentications[6].Should().Be(1);
+    }
+
+    // ── Contract: kinds do not bleed ─────────────────────────────────────
 
     [Fact]
     public async Task Handle_PageViews_DoNotFeedTheRegistrationOrAuthenticationSeries()
