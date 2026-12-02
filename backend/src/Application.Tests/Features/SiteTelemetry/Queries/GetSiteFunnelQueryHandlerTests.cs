@@ -200,6 +200,20 @@ public class GetSiteFunnelQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_CountsAnActionWithoutAVisitorHashOnItsOwn_InsteadOfCollapsingIt()
+    {
+        DateTime day = Utc("2026-09-14T10:00:00Z");
+        ArrangeEvents(
+            Registration(day, string.Empty),
+            Registration(day.AddHours(1), string.Empty));
+
+        var result = await Handler().Handle(new GetSiteFunnelQuery(7, "2026-09-14", null), CancellationToken.None);
+
+        result.Data.CompletedRegistrations[6].Should().Be(2,
+            "an empty VisitorHash identifies nobody, so two rows are not provably the same visitor");
+    }
+
+    [Fact]
     public async Task Handle_RegistrationAndLoginSuccess_DoNotFeedThePageSeries()
     {
         DateTime day = Utc("2026-09-14T10:00:00Z");

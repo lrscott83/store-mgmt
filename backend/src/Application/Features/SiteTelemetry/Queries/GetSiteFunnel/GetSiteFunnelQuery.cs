@@ -108,6 +108,10 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                 successfulAuthentications[index] = new HashSet<string>(StringComparer.Ordinal);
             }
 
+            // Una acción con VisitorHash vacío no identifica a nadie: no se puede demostrar que dos
+            // filas sean la misma persona, así que cada una cuenta por separado en vez de colapsar
+            // todas en un único "visitante".
+            int unidentifiedActions = 0;
             foreach (SiteEventFunnelRow siteEvent in events)
             {
                 int bucket = FindBucket(siteEvent.OccurredAt, dayStartsUtc, dayEndsUtc);
@@ -126,10 +130,12 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
                         loginPageVisitors[bucket].Add(siteEvent.VisitorHash);
                         break;
                     case SiteEventKind.Registration:
-                        completedRegistrations[bucket].Add(siteEvent.VisitorHash);
+                        completedRegistrations[bucket].Add(
+                            ActionIdentity(siteEvent.VisitorHash, ref unidentifiedActions));
                         break;
                     case SiteEventKind.LoginSuccess:
-                        successfulAuthentications[bucket].Add(siteEvent.VisitorHash);
+                        successfulAuthentications[bucket].Add(
+                            ActionIdentity(siteEvent.VisitorHash, ref unidentifiedActions));
                         break;
                     default:
                         // ManualView y cualquier kind futuro no pertenecen al embudo.
@@ -187,6 +193,16 @@ namespace Application.Features.SiteTelemetry.Queries.GetSiteFunnel
 
             throw new ApiException(_localizer["ApiRequestInvalid"], HttpStatusCode.BadRequest);
         }
+
+        /// <summary>
+        /// Identidad de un evento de ACCIÓN. Un hash vacío no identifica a nadie, así que se le da
+        /// una clave propia por fila: colapsarlas en un único "visitante" escondería a varias
+        /// personas distintas detrás de un solo conteo.
+        /// </summary>
+        private static string ActionIdentity(string? visitorHash, ref int unidentifiedActions)
+            => string.IsNullOrWhiteSpace(visitorHash)
+                ? $"unidentified:{unidentifiedActions++}"
+                : visitorHash;
 
         /// <summary>
         /// Índice del bucket que contiene el instante, o -1 si cae fuera de la ventana. Los días son

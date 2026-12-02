@@ -89,6 +89,8 @@ L6 (2026-11-29, accepted follow-ups from the second review, not blocking): (a) t
 
 L8 (2026-12-02, review correction): the RDD review rejected the nesting part of L7. Making the three page series absorb the action visitors redefined three pre-existing metrics (`LandingVisitors` went from 0 to 1 for a registrant with no `/` view). Final rule: all five series count DISTINCT `VisitorHash` per day, each measures only its own fact, and actions never feed the page series. The "funnel can never rise" guarantee is dropped: it cannot be enforced without redefining the page metrics.
 
+L9 (2026-12-02, review warnings closed): (a) `R3-NULL-VISITOR-HASH-DEDUPE` — an action row with a blank `VisitorHash` no longer collapses into one "visitor": `ActionIdentity` gives each such row its own key, pinned by a unit test (RED observed: 1 instead of 2). (b) `R3-CONSUMER-CONTRACT-UNPROVED` — new E2E `SiteFunnelContractE2ETests` (new file, existing E2E untouched) seeds a page viewer per page, one registrant with no `/register` view and one visitor authenticating twice, and asserts over real HTTP that each series is exactly 1: distinct visitors for the actions, and no action feeding a page series.
+
 L7 (2026-12-02, user request, verbatim):
 
 > anja y lo mismo revisalo y si hay que arreglarlo lo haces para el registro. Recuerda usar los subagentes para el explorer, para el worker y las tareas que debes usar los subagentes. Usa codegraph para las cosas que debes usarlo y no usar grep o otro comando para esos casos. Ademas tienes que hacer RDD cada vez que toque y cuando termines paras para revisar el resultado. Cualquier duda me preguntas para que no asumas nada de nada.
